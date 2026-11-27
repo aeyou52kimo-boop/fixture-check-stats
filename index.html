@@ -85,6 +85,12 @@ select{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--lin
 .empty{color:var(--mut);text-align:center;padding:20px}
 .priv{font-size:12px;color:#c7cfdb}
 #err{color:var(--bad);font-size:13px;margin-top:8px;white-space:pre-line}
+.updated{margin:0 0 12px;font-size:14px;font-weight:600;color:#344054}
+#manual>summary{font-weight:700;font-size:16px;color:var(--ink)}
+#manual[open]>summary{margin-bottom:12px}
+#manual .hint{margin:0 0 10px;color:var(--mut);font-size:13px}
+.localbanner{background:#fffbeb;border-color:#fde68a}
+.localbanner p{margin:0 0 8px}
 
 .savestat{margin:10px 0 0;font-size:13px;color:var(--mut)}
 .mut{color:var(--mut)}
@@ -118,24 +124,25 @@ button.pb{border:0;cursor:pointer}
 <body>
 <header>
   <h1>治具軟硬體進版檢查表 · 自動統計</h1>
-  <p>上傳多個 Excel，依檔案與站位分類統計；檔案會保存在這個瀏覽器，下次打開還在</p>
-  <p class="priv">🔒 檔案只在你的瀏覽器裡解析與保存，不會上傳到任何伺服器</p>
+  <p>打開頁面即可查看各檔案、各站位的完成率</p>
+  <p class="priv">此頁只顯示彙整後的統計，不含原始 Excel</p>
 </header>
 <main>
-  <section id="up" class="card">
+  <p id="updated" class="updated">資料更新時間：讀取中…</p>
+  <details id="manual" class="card">
+    <summary>自行上傳 Excel 檢視</summary>
+    <p class="hint">只在這個瀏覽器裡試算，不會上傳，也不會改到線上統計。</p>
     <div id="drop" role="button" tabindex="0">
       <b>點這裡選擇 Excel 檔，或把檔案拖進來</b>
-      <p>支援 .xlsx / .xls，可多選、可重複加入；每個工作表視為一個站位</p>
+      <p>支援 .xlsx / .xls，可多選；每個工作表視為一個站位</p>
     </div>
     <input id="file" type="file" accept=".xlsx,.xlsm,.xls" multiple class="hide">
     <div id="savestat" class="savestat"></div>
     <div id="err"></div>
-  </section>
+  </details>
   <div id="out"></div>
 </main>
-<script src="xlsx.full.min.js"></script>
-<script src="fflate.min.js"></script>
-<script>window.XLSX||document.write('<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"><\/script>')</script>
+<script src="parse.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
