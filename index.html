@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>治具進版檢查表 · Excel 自動統計</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--ink:#17202e;--mut:#667085;--line:#e4e8ee;--ok:#16a34a;--okbg:#dcfce7;--todo:#eef0f4;--bad:#dc2626;--badbg:#fee2e2;--warn:#d97706;--warnbg:#fef3c7;--acc:#2563eb;--accbg:#dbeafe}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:#101828;color:#fff;padding:20px 16px 18px}
+header h1{margin:0;font-size:20px}
+header p{margin:4px 0 0;color:#c7cfdb;font-size:13px}
+main{max-width:1080px;margin:0 auto;padding:14px 12px 60px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:0 0 14px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+.card h2{margin:0 0 12px;font-size:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.card h2 small{font-weight:400;color:var(--mut);font-size:12px}
+#drop{border:2px dashed #b6c2d4;border-radius:14px;background:#fff;padding:28px 16px;text-align:center;cursor:pointer;transition:.15s}
+#drop.over{border-color:var(--acc);background:var(--accbg)}
+#drop b{font-size:17px}
+#drop p{margin:6px 0 0;color:var(--mut);font-size:13px}
+button,.btn{font:inherit;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:10px;padding:8px 14px;cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;margin-top:12px;font-weight:600}
+button.sm{padding:4px 10px;font-size:13px}
+.files{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0}
+.chip{display:inline-flex;align-items:center;gap:6px;background:#eef2f7;border-radius:99px;padding:3px 6px 3px 12px;font-size:13px;max-width:100%}
+.chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60vw}
+.chip button{border:0;background:#d5dce6;border-radius:50%;width:20px;height:20px;padding:0;line-height:20px;font-size:12px}
+.hero{display:grid;grid-template-columns:auto 1fr;gap:18px;align-items:center}
+.ring{--p:0;width:130px;height:130px;border-radius:50%;background:conic-gradient(var(--ok) calc(var(--p)*1%),var(--todo) 0);display:grid;place-items:center}
+.ring div{width:98px;height:98px;border-radius:50%;background:#fff;display:grid;place-items:center;text-align:center;line-height:1.1}
+.ring strong{font-size:26px}.ring small{color:var(--mut);font-size:11px}
+.kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.kpi{background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.kpi b{display:block;font-size:19px}.kpi span{font-size:12px;color:var(--mut)}
+.kpi.bad b{color:var(--bad)}.kpi.warn b{color:var(--warn)}
+@media(max-width:560px){.hero{grid-template-columns:1fr;justify-items:center}.kpis{width:100%}}
+.bars{display:grid;gap:8px}
+.bar{display:grid;grid-template-columns:minmax(78px,120px) 1fr 92px;gap:8px;align-items:center;font-size:13px}
+.bar .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.track{height:20px;border-radius:6px;background:var(--todo);overflow:hidden}
+.fill{height:100%;background:linear-gradient(90deg,#22c55e,#16a34a);border-radius:6px 0 0 6px;min-width:0}
+.bar .vl{text-align:right;color:var(--mut);white-space:nowrap}
+.bar .vl b{color:var(--ink)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+.tab{padding:5px 12px;border-radius:99px;font-size:13px;background:#eef2f7;border:1px solid transparent}
+.tab.on{background:var(--acc);color:#fff}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--mut);font-weight:600;white-space:nowrap;background:#fafbfc}
+td.n,th.n{text-align:right;white-space:nowrap}
+.heat{border-collapse:separate;border-spacing:2px;width:auto;min-width:0}
+.heat th,.heat td{padding:0;border:0;background:none;text-align:center}
+.heat th{font-size:10px;color:var(--mut);font-weight:600;height:22px}
+.heat th.rl{text-align:left;padding-right:6px;font-size:11px;white-space:nowrap;position:sticky;left:0;background:#fff;z-index:1}
+.heat .c{width:26px;height:24px;border-radius:5px;font-size:11px;line-height:24px;font-weight:700}
+.c.d{background:var(--ok);color:#fff}.c.t{background:var(--todo);color:#b3bac6}
+.c.f{background:var(--bad);color:#fff}.c.a{background:repeating-linear-gradient(45deg,#e5e7eb,#e5e7eb 3px,#f3f4f6 3px,#f3f4f6 6px);color:#6b7280}.c.o{background:var(--warn);color:#fff}
+.heat tr.sg td .c{background:#fff;border:1px solid var(--line);color:var(--ink)}
+.heat tr.sg td .c.d{background:#e0e7ff;border-color:#c7d2fe;color:#3730a3}
+.heat tr.sum td .c{height:auto;font-size:10px;line-height:1.2;padding:3px 0;color:#fff}
+.heat tr.sum td .c.t{color:#667085}
+.heat .itm th{background:#f1f5f9;color:var(--ink);font-size:12px;text-align:left;height:auto;padding:4px 6px;border-radius:6px}
+.legend{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--mut);margin:10px 0 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:4px}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:600}
+.pill.ok{background:var(--okbg);color:#166534}.pill.bad{background:var(--badbg);color:#991b1b}.pill.warn{background:var(--warnbg);color:#92400e}.pill.mut{background:var(--todo);color:#475467}
+.info{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+.info div{background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px}
+.info b{display:block;color:var(--mut);font-weight:600;font-size:12px}
+.item{border:1px solid var(--line);border-radius:12px;padding:12px;margin:0 0 10px}
+.item .t{font-weight:600;margin:0 0 2px;white-space:pre-line}
+.item .en{color:var(--mut);font-size:12px;margin:0 0 8px;white-space:pre-line}
+.item .meta{font-size:12px;color:var(--mut);margin:0 0 8px}
+.warns{margin:0;padding-left:18px;font-size:13px}
+.warns li{margin:3px 0}
+details{margin:6px 0}
+summary{cursor:pointer;color:var(--acc);font-size:13px}
+.notes{white-space:pre-wrap;font-size:12px;color:var(--mut);background:#f8fafc;border-radius:8px;padding:8px;margin-top:6px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 10px}
+select{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:#fff}
+.empty{color:var(--mut);text-align:center;padding:20px}
+.priv{font-size:12px;color:#c7cfdb}
+#err{color:var(--bad);font-size:13px;margin-top:8px;white-space:pre-line}
+
+.savestat{margin:10px 0 0;font-size:13px;color:var(--mut)}
+.mut{color:var(--mut)}
+button.danger{color:#b42318;border-color:#fecdca;background:#fff5f4}
+.sub{opacity:.7;font-size:11px;margin-left:2px}
+@media(min-width:700px){.filter{position:sticky;top:0;z-index:5;box-shadow:0 2px 8px rgba(16,24,40,.08)}}
+.filter .flab{font-size:12px;color:var(--mut);font-weight:600;margin:4px 0 4px}
+.filter .tabs{margin:0 0 6px;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+.filter .tab{white-space:nowrap;flex:0 0 auto}
+.filter .cur{margin:6px 0 0;font-size:12px;color:var(--mut)}
+.filter h2{margin-bottom:6px}
+.grp{border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin:0 0 8px}
+.grp summary{color:var(--ink);font-size:14px}
+.fnbtn{display:block;width:100%;text-align:left;border:0;background:none;padding:0;cursor:pointer;font:inherit;color:inherit}
+.frow{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 10px;border:1px solid var(--line);border-radius:12px;margin:0 0 8px}
+.frow.on{border-color:var(--acc);background:var(--accbg)}
+.fn{min-width:0}.fname{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fsub{font-size:12px;color:var(--mut)}
+tr.click{cursor:pointer}tr.click:hover td,tr.sel td{background:#eff6ff}
+h3.sub3{font-size:14px;margin:16px 0 8px}
+button.pb{border:0;cursor:pointer}
+.c.a,.legend i.hat,.pill.hatp{background:linear-gradient(to top right,transparent calc(50% - 1px),#6b7280 calc(50% - 1px),#6b7280 calc(50% + 1px),transparent calc(50% + 1px)),#f3f4f6;color:transparent}
+.pill.hatp{color:#6b7280;background:#f3f4f6;min-width:30px;text-align:center}
+.heat tr.sg td .c.a{background:linear-gradient(to top right,transparent calc(50% - 1px),#6b7280 calc(50% - 1px),#6b7280 calc(50% + 1px),transparent calc(50% + 1px)),#f3f4f6;border-color:transparent}
+.heat tr.sum td .c.a{height:24px}
+.heat th.ab{text-decoration:line-through;color:#c0c6d0}
+.hide{display:none!important}
+@media print{header,#up,.tabs button,.noprint{display:none!important}body{background:#fff}.card{break-inside:avoid;box-shadow:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>治具軟硬體進版檢查表 · 自動統計</h1>
+  <p>上傳多個 Excel，依檔案與站位分類統計；檔案會保存在這個瀏覽器，下次打開還在</p>
+  <p class="priv">🔒 檔案只在你的瀏覽器裡解析與保存，不會上傳到任何伺服器</p>
+</header>
+<main>
+  <section id="up" class="card">
+    <div id="drop" role="button" tabindex="0">
+      <b>點這裡選擇 Excel 檔，或把檔案拖進來</b>
+      <p>支援 .xlsx / .xls，可多選、可重複加入；每個工作表視為一個站位</p>
+    </div>
+    <input id="file" type="file" accept=".xlsx,.xlsm,.xls" multiple class="hide">
+    <div id="savestat" class="savestat"></div>
+    <div id="err"></div>
+  </section>
+  <div id="out"></div>
+</main>
+<script src="xlsx.full.min.js"></script>
+<script src="fflate.min.js"></script>
+<script>window.XLSX||document.write('<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"><\/script>')</script>
+<script src="app.js"></script>
+</body>
+</html>
