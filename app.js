@@ -6,7 +6,6 @@ var pct=function(a,b){return b?Math.round(a/b*1000)/10:0};
 var fmtp=function(a,b){return b?(Math.round(a/b*1000)/10).toFixed(1)+'%':'—'};
 
 /* 解析規則在 parse.js（與發布腳本共用）。 */
-function colName(c){var s='',n=c+1;while(n>0){var m=(n-1)%26;s=String.fromCharCode(65+m)+s;n=Math.floor((n-1)/26)}return s}
 function loadScript(src){return new Promise(function(res,rej){var el=document.createElement('script');el.src=src;el.onload=function(){res()};el.onerror=function(){rej(new Error(src))};document.head.appendChild(el)})}
 var parsersReady=null;
 function ensureParsers(){
@@ -29,7 +28,7 @@ function formatUpdated(iso){
 var publishedFiles=[],localFiles=[];
 var files=publishedFiles; // 目前畫面上的檔案
 var viewMode='published',generatedAt='';
-var selStation=0,filterStation='all',fFile='all',fStn='all',loading=true,notice='';
+var selStation=0,fFile='all',fStn='all',loading=true,notice='';
 var MLABEL=function(ym){return ym?ym.replace(/^(\d{4})-(\d{2})$/,function(_,y,m){return y+' 年 '+(+m)+' 月'}):''};
 
 function paintUpdated(){
@@ -72,7 +71,7 @@ function fixFilters(){
   if(fFile!=='all'&&!files.some(function(f){return f.name===fFile}))fFile='all';
   var sts=allStations().filter(function(s){return fFile==='all'||s.file===fFile});
   if(fStn!=='all'&&!sts.some(function(s){return stnKey(s)===fStn}))fStn='all';
-  selStation=0;filterStation='all';
+  selStation=0;
 }
 function stnKey(s){return s.station||s.sheet}
 function allStations(){var out=[];files.forEach(function(f){f.stations.forEach(function(s){out.push(s)})});return out}
@@ -118,43 +117,6 @@ function heatmap(st){
   h+='</tbody></table></div>';
   h+='<div class="legend"><span><i style="background:var(--ok)"></i>V 已完成</span><span><i style="background:var(--todo)"></i>空白＝未完成</span><span><i style="background:var(--bad)"></i>X／NG</span><span><i class="hat"></i>斜線／N/A＝不存在（不計入）</span><span><i style="background:var(--warn)"></i>? 無法辨識 / 部分完成</span><span><i style="background:#e0e7ff"></i>✓ 已簽名</span></div>';
   return h;
-}
-function rangeStr(nums){
-  nums=nums.slice().sort(function(a,b){return a-b});var out=[],s=null,p=null;
-  nums.forEach(function(n){if(s===null){s=p=n}else if(n===p+1){p=n}else{out.push(s===p?''+s:s+'–'+p);s=p=n}});
-  if(s!==null)out.push(s===p?''+s:s+'–'+p);return out.join(', ');
-}
-function missingRows(stations){
-  var rows=[];
-  stations.forEach(function(st){
-    st.perRack.forEach(function(p,i){
-      if(!p.missing.length&&!p.fails.length)return;
-      var byItem=[],map=new Map();
-      p.missing.forEach(function(m){
-        if(!map.has(m.it)){map.set(m.it,{it:m.it,nums:[],fail:[],oth:[]});byItem.push(map.get(m.it))}
-        var g=map.get(m.it);
-        if(m.fail)g.fail.push(m.d.no);else{g.nums.push(m.d.no);if(m.raw)g.oth.push(m.d.no+'='+m.raw)}
-      });
-      rows.push({st:st,rack:st.racks[i],p:p,byItem:byItem,total:p.t-p.a-p.d});
-    });
-  });
-  return rows;
-}
-function csvDownload(stations){
-  var lines=['月份,站位工作表,站位編號,RACK,DUT,改造項目,狀態,Excel儲存格,來源檔案'];
-  var q=function(s){return '"'+String(s==null?'':s).replace(/"/g,'""').replace(/\n/g,' ')+'"'};
-  stations.forEach(function(st){
-    st.items.forEach(function(it){
-      it.duts.forEach(function(d){
-        d.cells.forEach(function(c,i){
-          if(c.s==='d'||c.s==='a')return;
-          lines.push([st.ym,st.sheet,st.station,st.racks[i].label,d.label,(it.label||'').split('\n')[0],c.s==='f'?'不合格':c.s==='o'?'無法辨識('+c.raw+')':'未完成',colName(st.racks[i].c)+d.row,st.file].map(q).join(','));
-        });
-      });
-    });
-  });
-  var blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
-  var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='未完成清單.csv';document.body.appendChild(a);a.click();setTimeout(function(){a.remove();URL.revokeObjectURL(a.href)},500);
 }
 function chipBtn(attr,val,label,on,sub){return '<button class="tab'+(on?' on':'')+'" '+attr+'="'+esc(val)+'">'+esc(label)+(sub?' <span class="sub">'+esc(sub)+'</span>':'')+'</button>'}
 
@@ -231,10 +193,6 @@ function render(){
     '<div class="scroll" style="margin-top:12px"><table><thead><tr><th>站位</th><th>檔案</th><th>月份</th><th>站位編號</th><th class="n">完成</th><th class="n">應完成</th><th class="n">%</th><th class="n">RACK 完成</th><th class="n">未完成</th><th class="n">X</th><th class="n">斜線</th></tr></thead><tbody>'+
     fs.map(function(s){return '<tr><td><b>'+esc(s.disp)+'</b></td><td>'+esc(s.file)+'</td><td style="white-space:nowrap">'+esc(s.ym||'—')+'</td><td style="white-space:nowrap">'+esc(s.station||'—')+'</td><td class="n">'+s.stat.done+'</td><td class="n">'+s.stat.applic+'</td><td class="n">'+fmtp(s.stat.done,s.stat.applic)+'</td><td class="n">'+s.rackStat.complete+' / '+s.rackStat.total+'</td><td class="n">'+(s.stat.todo+s.stat.oth)+'</td><td class="n">'+s.stat.fail+'</td><td class="n">'+s.stat.slash+'</td></tr>'}).join('')+
     '<tr><td><b>合計</b></td><td></td><td></td><td></td><td class="n"><b>'+T.done+'</b></td><td class="n"><b>'+T.applic+'</b></td><td class="n"><b>'+fmtp(T.done,T.applic)+'</b></td><td class="n"><b>'+T.rc+' / '+T.rt+'</b></td><td class="n"><b>'+(T.todo+T.oth)+'</b></td><td class="n"><b>'+T.fail+'</b></td><td class="n"><b>'+T.slash+'</b></td></tr></tbody></table></div></section>';
-  /* 表頭資訊 */
-  h+='<section class="card"><h2>表頭資訊 <small>讀自每張工作表的第 3 列</small></h2><div class="scroll"><table><thead><tr><th>站位</th><th>站位編號</th><th>年度</th><th>月份</th><th>班別</th><th class="n">RACK（存在/全部）</th><th class="n">項目數</th><th class="n">DUT 列數</th><th>來源檔案</th></tr></thead><tbody>'+
-    fs.map(function(s){var nd=s.items.reduce(function(a,it){return a+it.duts.length},0);return '<tr><td><b>'+esc(s.disp)+'</b></td><td style="white-space:nowrap">'+esc(s.station||'—')+'</td><td>'+esc(s.info.year||'—')+'</td><td>'+esc(s.info.month||'—')+'</td><td>'+esc(s.info.shift||'—')+'</td><td class="n">'+s.rackStat.total+' / '+s.rackStat.all+'</td><td class="n">'+s.items.length+'</td><td class="n">'+nd+'</td><td>'+esc(s.file)+'</td></tr>'}).join('')+'</tbody></table></div>'+
-    (fs[0].title?'<p style="margin:10px 0 0;color:var(--mut);font-size:13px">'+esc(fs[0].title)+'</p>':'')+'</section>';
   /* 熱圖 */
   if(selStation>=fs.length)selStation=0;
   var cur=fs[selStation];
@@ -249,35 +207,6 @@ function render(){
         if(!p.exists){x+='<td class="n"><span class="pill hatp" title="不存在">／</span></td>';continue}
         var cls=p.complete?'ok':(p.status==='partial'?'warn':'mut');x+='<td class="n"><span class="pill '+cls+'">'+p.d+'/'+p.applic+'</span></td>'}
       return x+'</tr>'}).join('')+'</tbody></table></div></section>';
-  /* 項目 */
-  h+='<section class="card"><h2>各改造項目統計</h2>';
-  var itemKeys=[],imap={};
-  fs.forEach(function(s){s.items.forEach(function(it){var k=(it.label||'').replace(/\s+/g,' ').trim();if(!imap[k]){imap[k]={label:it.label,tool:it.tool,std:it.std,per:[],t:0,d:0,a:0};itemKeys.push(k)}var g=imap[k];g.per.push({s:s,it:it});g.t+=it.stat.t;g.d+=it.stat.d;g.a+=it.stat.a})});
-  itemKeys.forEach(function(k,ix){
-    var g=imap[k],parts=g.label.split('\n'),zh=parts[0],en=parts.slice(1).join('\n');
-    var m=0;g.per.forEach(function(q){m=Math.max(m,q.it.duts.length)});
-    h+='<div class="item"><p class="t">'+(ix+1)+'. '+esc(zh)+'</p>'+(en?'<p class="en">'+esc(en)+'</p>':'')+
-      '<p class="meta">'+(g.tool?'工具：'+esc(g.tool.replace(/\n/g,' / '))+'　':'')+(g.std?'<br>判定標準：'+esc(g.std.replace(/\n/g,' / ')):'')+'</p>'+
-      bar('全部',g.d,g.t-g.a)+
-      '<details><summary>各站位／各 DUT 明細</summary><div class="scroll"><table><thead><tr><th>站位</th><th class="n">完成</th><th class="n">%</th>'+(function(){var x='';for(var i=1;i<=m;i++)x+='<th class="n">DUT'+i+'</th>';return x})()+'</tr></thead><tbody>'+
-      g.per.map(function(q){var byNo={};q.it.duts.forEach(function(d){byNo[d.no]=d});
-        var x='<tr><td><b>'+esc(q.s.disp)+'</b></td><td class="n">'+q.it.stat.d+'/'+(q.it.stat.t-q.it.stat.a)+'</td><td class="n">'+fmtp(q.it.stat.d,q.it.stat.t-q.it.stat.a)+'</td>';
-        for(var i=1;i<=m;i++){var d=byNo[i];x+='<td class="n">'+(d?d.stat.d+'/'+(d.stat.t-d.stat.a):'–')+'</td>'}return x+'</tr>'}).join('')+'</tbody></table></div></details></div>';
-  });
-  h+='</section>';
-  /* 未完成清單 */
-  var shown=filterStation==='all'?fs:fs.filter(function(s){return s.disp===filterStation});
-  var rows=missingRows(shown),cellsMissing=rows.reduce(function(a,r){return a+r.total},0);
-  h+='<section class="card"><h2>尚未完成清單 <small>'+rows.length+' 個 RACK · '+cellsMissing+' 格（不含斜線）</small></h2><div class="row noprint"><select id="fsel"><option value="all">全部站位</option>'+fs.map(function(s){return '<option value="'+esc(s.disp)+'"'+(s.disp===filterStation?' selected':'')+'>'+esc(s.disp)+'</option>'}).join('')+'</select><button class="sm" id="csv">⬇ 下載 CSV（逐格）</button><button class="sm" id="print">列印</button></div>';
-  if(!rows.length)h+='<div class="empty">🎉 沒有未完成的項目</div>';
-  else h+='<div class="scroll"><table><thead><tr><th>站位</th><th>RACK</th><th>未完成 DUT</th><th class="n">格數</th><th>簽章</th></tr></thead><tbody>'+rows.map(function(r){
-    var d=r.byItem.map(function(g){var s=(g.nums.length===g.it.duts.length&&!g.fail.length?'全部（DUT 1–'+g.it.duts.length+'）':'DUT '+rangeStr(g.nums));
-      if(g.fail.length)s+=(g.nums.length?'；':'')+'<span class="pill bad">X: DUT '+rangeStr(g.fail)+'</span>';
-      if(g.oth.length)s+=' <span class="pill warn">'+esc(g.oth.join(', '))+'</span>';
-      return (r.byItem.length>1?'項目 '+(r.st.items.indexOf(g.it)+1)+'：':'')+s}).join('<br>');
-    var sg=r.st.sigs.length?(r.p.signedAll?'<span class="pill ok">已簽</span>':(r.p.sig.some(function(v){return v})?'<span class="pill warn">部分</span>':'<span class="pill mut">未簽</span>')):'—';
-    return '<tr><td><b>'+esc(r.st.disp)+'</b></td><td style="white-space:nowrap">'+esc(r.rack.label)+'</td><td>'+d+'</td><td class="n">'+r.total+'</td><td>'+sg+'</td></tr>'}).join('')+'</tbody></table></div>';
-  h+='</section>';
   /* 簽章與異常 */
   var ar=[];
   fs.forEach(function(s){s.warns.forEach(function(w){ar.push('<li><b>'+esc(s.disp)+'</b>：'+esc(w)+'</li>')})});
@@ -302,7 +231,7 @@ inp.addEventListener('change',function(){if(inp.files.length)addFiles(inp.files)
 ['dragleave','drop'].forEach(function(ev){drop.addEventListener(ev,function(e){e.preventDefault();drop.classList.remove('over')})});
 drop.addEventListener('drop',function(e){if(e.dataTransfer&&e.dataTransfer.files.length)addFiles(e.dataTransfer.files)});
 document.addEventListener('click',function(e){
-  var t=e.target.closest?e.target.closest('[data-del],[data-fl],[data-sn],[data-st],#clearall,#csv,#print,#backpub'):null;
+  var t=e.target.closest?e.target.closest('[data-del],[data-fl],[data-sn],[data-st],#clearall,#backpub'):null;
   if(!t)return;
   var d=t.dataset||{};
   if(d.del!=null){
@@ -320,12 +249,9 @@ document.addEventListener('click',function(e){
     if(d.fl!=null)fFile=d.fl;
     if(d.sn!=null)fStn=d.sn;
     if(d.fl!=null&&d.sn==null&&fStn!=='all'&&!allStations().some(function(s){return stnKey(s)===fStn&&(fFile==='all'||s.file===fFile)}))fStn='all';
-    selStation=0;filterStation='all';render();
+    selStation=0;render();
   }else if(d.st!=null){selStation=+d.st;render()}
-  else if(t.id==='csv'){var all=allStations().filter(function(s){return (fFile==='all'||s.file===fFile)&&(fStn==='all'||stnKey(s)===fStn)});setDisp(all);csvDownload(filterStation==='all'?all:all.filter(function(s){return s.disp===filterStation}))}
-  else if(t.id==='print')window.print();
 });
-document.addEventListener('change',function(e){if(e.target.id==='fsel'){filterStation=e.target.value;render()}});
 window.__addFiles=addFiles;
 
 /* ---------- 啟動：讀取已發布的 summary.json ---------- */
