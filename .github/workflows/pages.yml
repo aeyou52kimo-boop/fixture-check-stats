@@ -1,10 +1,9 @@
-# Deploy the static site to GitHub Pages.
-name: Deploy static content to Pages
+# Deploy the static site. Edits commit data.json and retrigger this workflow.
+name: Deploy GitHub Pages
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -14,23 +13,47 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  guard:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.keep.outputs.skip }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Keep online edits if the Excel publisher overwrites the board
+        id: keep
+        run: python3 scripts/keep-board.py
+
+  build:
+    needs: guard
+    if: needs.guard.outputs.skip != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Stamp asset version
+        run: sed -i "s/__BUILD__/${GITHUB_SHA::7}/g" index.html
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: '.'
+
+  deploy:
+    needs: [guard, build]
+    if: needs.guard.outputs.skip != 'true'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@v4

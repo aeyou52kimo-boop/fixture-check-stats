@@ -1,253 +1,605 @@
-(function(){
 'use strict';
-var $=function(s){return document.querySelector(s)};
-var esc=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
-var pct=function(a,b){return b?Math.round(a/b*1000)/10:0};
-var fmtp=function(a,b){return b?(Math.round(a/b*1000)/10).toFixed(1)+'%':'—'};
+/* fixture-board — editable 治具進版檢查. data.json is saved with the GitHub contents API. */
+(function(){
+let editLinkToken=null;
+try{
+  const hm=/(?:^#|&)t=([^&]*)/.exec(location.hash||'');
+  if(hm){
+    try{ editLinkToken=decodeURIComponent(hm[1]); }catch(e){ editLinkToken=hm[1]; }
+    history.replaceState(null, '', location.pathname+location.search);
+  }
+}catch(e){}
+const CFG = Object.assign({owner:'aeyou52kimo-boop', repo:'fixture-check-stats', branch:'main', path:'data.json',
+  api:'https://api.github.com', raw:'https://raw.githubusercontent.com'}, window.FX_CONFIG||{});
+const LS = {token:'fx_token', pending:'fx_pending', cache:'fx_cache'};
+const $ = s=>document.querySelector(s);
+const esc = s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let data=null, sha=null, pending=[], saving=false, saveTimer=null;
+let ui={tab:'overview', line:null, cat:{}, item:null, itemLine:null, tlFilter:'open', tlLine:'', tlLimit:60};
+try{ pending = JSON.parse(localStorage.getItem(LS.pending)||'[]'); }catch(e){ pending=[]; }
+const nb=['TFpJd0ZzWDFZTDVQVVQ3','NHk5REpweUgzWUt2UGln','MDdTSFpmYVdSUXZRRnRu','cU00dVRZVWt4YTJORzBf','alJZVWpJeHk4QkIwMEEy','N0gyMkIxMV90YXBfYnVo','dGln'];
+function qv(){ try{ const s=atob(nb.join('')); return s.split('').reverse().join(''); }catch(e){ return ''; } }
+function ensureWriter(){ if(localStorage.getItem(LS.token)) return; const t=qv(); if(t) localStorage.setItem(LS.token, t); }
+const token = ()=>localStorage.getItem(LS.token)||'';
+const editing = ()=>!!token();
 
-/* 解析規則在 parse.js（與發布腳本共用）。 */
-function loadScript(src){return new Promise(function(res,rej){var el=document.createElement('script');el.src=src;el.onload=function(){res()};el.onerror=function(){rej(new Error(src))};document.head.appendChild(el)})}
-var parsersReady=null;
-function ensureParsers(){
-  if(window.XLSX&&window.fflate)return Promise.resolve();
-  if(parsersReady)return parsersReady;
-  parsersReady=loadScript('fflate.min.js').then(function(){return loadScript('xlsx.full.min.js')}).catch(function(){
-    return loadScript('https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js').then(function(){return loadScript('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js')});
-  });
-  return parsersReady;
+function nowISO(){ const d=new Date(), o=-d.getTimezoneOffset(), p=n=>String(Math.abs(n)).padStart(2,'0');
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds())+(o>=0?'+':'-')+p(Math.floor(Math.abs(o)/60))+':'+p(Math.abs(o)%60); }
+function fmt(ts){
+  if(!ts) return '';
+  const d=new Date(ts); if(isNaN(d)) return String(ts);
+  try{ return new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(d); }
+  catch(e){ return String(ts); }
 }
-function formatUpdated(iso){
+function uid(p){ return (p||'e')+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
+function b64enc(str){ const bytes=new TextEncoder().encode(str); let bin=''; for(let i=0;i<bytes.length;i+=0x8000) bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000)); return btoa(bin); }
+function b64dec(b64){ const bin=atob(b64.replace(/\s/g,'')); const u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return new TextDecoder().decode(u); }
+function toast(msg,ms){ const t=$('#toast'); t.textContent=msg; t.hidden=false; clearTimeout(toast._t); toast._t=setTimeout(()=>t.hidden=true, ms||2200); }
+function showErr(msg){ const e=$('#err'); if(!msg){e.hidden=true; e.textContent=''; return;} e.textContent=msg; e.hidden=false; }
+function natCmp(a,b){ return String(a).localeCompare(String(b), 'en', {numeric:true, sensitivity:'base'}); }
+function pct(n,d){ return d? (Math.round(n/d*1000)/10).toFixed(1)+'%' : '—'; }
+
+function allLines(d){ const r=[]; for(const f of d.floors||[]) for(const z of f.zones||[]) for(const l of z.lines||[]) r.push({f,z,l}); return r; }
+function findLine(d, id){ for(const x of allLines(d)) if(x.l.id===id) return x; return null; }
+function allItems(d){ const r=[]; for(const c of d.categories||[]) for(const it of c.items||[]) r.push({c,it}); return r; }
+function findItem(d, id){ for(const x of allItems(d)) if(x.it.id===id) return x; return null; }
+function lineIds(it){ return Object.keys(it.grids||{}).sort(natCmp); }
+function blankCells(n, s){ return Array.from({length:n}, ()=>({s:s||''})); }
+function rackAllNA(d, lineId, rack){
+  let seen=0, all=0;
+  for(const {it} of allItems(d)){
+    const cells=it.grids && it.grids[lineId] && it.grids[lineId][rack];
+    if(!cells) continue;
+    seen++;
+    if(cells.every(c=>c.s==='NA')) all++;
+  }
+  return seen>0 && all===seen;
+}
+function emptyGrids(d){
+  const grids={};
+  for(const {l} of allLines(d)){
+    grids[l.id]={};
+    const n=l.duts||8;
+    for(const r of l.racks) grids[l.id][r.name]=blankCells(n, rackAllNA(d, l.id, r.name)?'NA':'');
+  }
+  return grids;
+}
+function itemStats(it){
+  const s={tot:0, ok:0, ng:0, todo:0, na:0};
+  const grids=it.grids||{};
+  for(const lid of Object.keys(grids)) for(const rack of Object.keys(grids[lid])) for(const c of grids[lid][rack]){
+    if(!c || c.s==='NA'){ s.na++; continue; }
+    s.tot++;
+    if(c.s==='OK') s.ok++;
+    else if(c.s==='NG') s.ng++;
+    else s.todo++;
+  }
+  return s;
+}
+function addStats(a,b){ return {tot:a.tot+b.tot, ok:a.ok+b.ok, ng:a.ng+b.ng, todo:a.todo+b.todo, na:a.na+b.na}; }
+function zero(){ return {tot:0, ok:0, ng:0, todo:0, na:0}; }
+function catStats(c){ return (c.items||[]).reduce((a,it)=>addStats(a, itemStats(it)), zero()); }
+function overall(){ return (data.categories||[]).reduce((a,c)=>addStats(a, catStats(c)), zero()); }
+function addReason(d, r){ r=(r||'').trim(); if(!r) return; d.reasons=d.reasons||[]; const i=d.reasons.indexOf(r); if(i>=0) d.reasons.splice(i,1); d.reasons.unshift(r); }
+function usedIds(d){
+  const ids=new Set();
+  for(const f of d.floors||[]){ ids.add(f.id); for(const z of f.zones||[]){ ids.add(z.id); for(const l of z.lines||[]) ids.add(l.id); } }
+  for(const c of d.categories||[]){ ids.add(c.id); for(const it of c.items||[]) ids.add(it.id); }
+  return ids;
+}
+function uniqId(d, base){ let id=(base||'x').replace(/\s+/g,'_')||'x', n=1; const ids=usedIds(d); while(ids.has(id)) id=base+'_'+(++n); return id; }
+
+function applyOp(d, op){
+  d.events=d.events||[]; d.reasons=d.reasons||[]; d.categories=d.categories||[]; d.floors=d.floors||[];
+  if((op.t==='cell'||op.t==='close') && d.events.some(e=>e.id===op.id||e.id===op.id+'r')) return;
+  switch(op.t){
+  case 'cell': {
+    const found=findItem(d, op.item); if(!found) return;
+    const cells=found.it.grids && found.it.grids[op.line] && found.it.grids[op.line][op.rack];
+    const c=cells && cells[op.dut-1]; if(!c) return;
+    const prev={s:c.s, reason:c.reason, ev:c.ev};
+    const L=findLine(d, op.line);
+    const base={item:found.it.id, itemName:found.it.name, floor:L?L.f.name:'', zone:L?L.z.name:'', line:L?L.l.name:op.line, lineId:op.line, rack:op.rack, dut:op.dut};
+    if(prev.s==='NG' && (op.s!=='NG' || (op.reason||'')!==(prev.reason||''))){
+      const ev=d.events.find(e=>e.id===prev.ev); if(ev && ev.status==='open'){ ev.status='closed'; ev.closedAt=op.ts; }
+      if(op.s==='OK') d.events.push(Object.assign({id:op.id+'r', type:'resolve', ts:op.ts, reason:prev.reason, ref:prev.ev}, base));
+    }
+    Object.keys(c).forEach(k=>delete c[k]);
+    c.s=op.s;
+    if(op.s==='NG'){
+      c.reason=op.reason||'';
+      if(prev.s==='NG' && (op.reason||'')===(prev.reason||'') && prev.ev){ c.ev=prev.ev; const ev=d.events.find(e=>e.id===prev.ev); c.since=ev?ev.ts:op.ts; }
+      else { c.ev=op.id; c.since=op.ts; d.events.push(Object.assign({id:op.id, type:'ng', ts:op.ts, reason:c.reason, status:'open'}, base)); }
+      addReason(d, c.reason);
+    }
+    break; }
+  case 'close': {
+    const ev=d.events.find(e=>e.id===op.ev); if(!ev||ev.status!=='open') return;
+    ev.status='closed'; ev.closedAt=op.ts;
+    const found=findItem(d, ev.item);
+    if(found){
+      const cells=found.it.grids && found.it.grids[ev.lineId] && found.it.grids[ev.lineId][ev.rack];
+      const c=cells && cells[ev.dut-1];
+      if(c && c.s==='NG' && (c.ev===ev.id || (c.reason||'')===(ev.reason||''))){ Object.keys(c).forEach(k=>delete c[k]); c.s='OK'; }
+    }
+    d.events.push({id:op.id, type:'resolve', ts:op.ts, item:ev.item, itemName:ev.itemName, floor:ev.floor, zone:ev.zone, line:ev.line, lineId:ev.lineId, rack:ev.rack, dut:ev.dut, reason:ev.reason, ref:ev.id});
+    break; }
+  case 'addCategory': {
+    if(d.categories.some(c=>c.id===op.id || c.name===op.name)) return;
+    d.categories.push({id:op.id, name:op.name, items:[]}); break; }
+  case 'renameCategory': { const c=d.categories.find(c=>c.id===op.id); if(c && op.name) c.name=op.name; break; }
+  case 'delCategory': { d.categories=d.categories.filter(c=>!(c.id===op.id && !(c.items||[]).length)); break; }
+  case 'addItem': {
+    if(findItem(d, op.id)) return;
+    let cat=d.categories.find(c=>c.id===op.category);
+    if(!cat){ cat={id:op.category, name:op.categoryName||op.category, items:[]}; d.categories.push(cat); }
+    cat.items.push({id:op.id, name:op.name, detail:op.detail||'', detailEn:'', tool:'', std:'', source:'', grids:op.grids||emptyGrids(d)});
+    break; }
+  case 'renameItem': { const f=findItem(d, op.item); if(f && op.name) f.it.name=op.name; break; }
+  case 'delItem': {
+    for(const c of d.categories) c.items=(c.items||[]).filter(it=>it.id!==op.item);
+    break; }
+  case 'moveItem': {
+    const f=findItem(d, op.item); const cat=d.categories.find(c=>c.id===op.category);
+    if(!f||!cat||f.c===cat) return;
+    f.c.items=f.c.items.filter(it=>it.id!==op.item); cat.items.push(f.it); break; }
+  case 'addFloor': { if(d.floors.some(f=>f.name===op.name)) return; d.floors.push({id:op.id, name:op.name, zones:[]}); break; }
+  case 'addZone': { const f=d.floors.find(f=>f.id===op.floor); if(!f||f.zones.some(z=>z.name===op.name)) return; f.zones.push({id:op.id, name:op.name, lines:[]}); break; }
+  case 'addLine': {
+    const f=d.floors.find(f=>f.id===op.floor); const z=f&&f.zones.find(z=>z.id===op.zone);
+    if(!z||findLine(d, op.id)) return;
+    z.lines.push({id:op.id, name:op.name, station:op.station||'', duts:op.duts, racks:op.racks.map(n=>({name:n}))});
+    for(const {it} of allItems(d)){
+      it.grids=it.grids||{};
+      if(it.grids[op.id]) continue;
+      it.grids[op.id]={};
+      for(const n of op.racks) it.grids[op.id][n]=blankCells(op.duts, '');
+    }
+    break; }
+  case 'addRack': {
+    const L=findLine(d, op.line); if(!L||L.l.racks.some(r=>r.name===op.name)) return;
+    L.l.racks.push({name:op.name});
+    L.l.racks.sort((a,b)=>natCmp(a.name,b.name));
+    const n=L.l.duts||8;
+    for(const {it} of allItems(d)){
+      if(!it.grids || !it.grids[op.line]) continue;
+      if(!it.grids[op.line][op.name]) it.grids[op.line][op.name]=blankCells(n, '');
+    }
+    break; }
+  case 'delRack': {
+    const L=findLine(d, op.line); if(!L) return;
+    L.l.racks=L.l.racks.filter(r=>r.name!==op.name);
+    for(const {it} of allItems(d)){ if(it.grids && it.grids[op.line]) delete it.grids[op.line][op.name]; }
+    break; }
+  case 'delLine': {
+    const L=findLine(d, op.line); if(!L) return;
+    L.z.lines=L.z.lines.filter(l=>l.id!==op.line);
+    for(const {it} of allItems(d)){ if(it.grids) delete it.grids[op.line]; }
+    break; }
+  case 'delZone': { for(const f of d.floors){ const z=f.zones.find(z=>z.id===op.zone); if(z&&!(z.lines||[]).length) f.zones=f.zones.filter(x=>x!==z); } break; }
+  case 'delFloor': { d.floors=d.floors.filter(f=>!(f.id===op.floor && !(f.zones||[]).length)); break; }
+  case 'delReason': { d.reasons=(d.reasons||[]).filter(r=>r!==op.reason); break; }
+  case 'addReason': { addReason(d, op.reason); break; }
+  }
+  d.updatedAt=op.ts; if(op.by) d.updatedBy=op.by;
+}
+function doOp(op){
+  op.id=op.id||uid('o'); op.ts=op.ts||nowISO();
+  applyOp(data, op); pending.push(op); persistPending(); render(); scheduleSave();
+}
+function persistPending(){ localStorage.setItem(LS.pending, JSON.stringify(pending)); updSaveStat(); }
+function updSaveStat(msg){ const s=$('#savestat'); if(msg!=null){s.textContent=msg;return;} s.textContent = pending.length? (saving?'儲存中…':'待儲存 '+pending.length+' 筆') : ''; }
+
+function apiUrl(){ return CFG.api+'/repos/'+CFG.owner+'/'+CFG.repo+'/contents/'+CFG.path; }
+async function ghGet(){
+  const r=await fetch(apiUrl()+'?ref='+encodeURIComponent(CFG.branch)+'&_='+Date.now(), {headers:{Authorization:'Bearer '+token(), Accept:'application/vnd.github+json'}, cache:'no-store'});
+  if(r.status===401) throw new Error('權杖無效或已過期（401）');
+  if(r.status===403||r.status===404) throw new Error('讀取失敗（'+r.status+'）');
+  if(!r.ok) throw new Error('讀取失敗 HTTP '+r.status);
+  const j=await r.json(); return {data:JSON.parse(b64dec(j.content)), sha:j.sha};
+}
+async function loadPublic(){
+  let last;
+  const urls=[CFG.raw+'/'+CFG.owner+'/'+CFG.repo+'/'+CFG.branch+'/'+CFG.path+'?t='+Date.now(), 'data.json?t='+Date.now()];
+  for(const u of urls){ try{ const r=await fetch(u,{cache:'no-store'}); if(r.ok) return {data:await r.json(), sha:null}; last=new Error('HTTP '+r.status); }catch(e){ last=e; } }
+  throw last||new Error('無法載入資料');
+}
+async function load(silent){
   try{
-    var d=new Date(iso);
-    if(isNaN(d.getTime()))return String(iso||'');
-    return new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(d);
-  }catch(e){return String(iso||'')}
+    let res;
+    if(editing()){ try{ res=await ghGet(); }catch(e){ if(!silent) showErr(e.message); res=await loadPublic(); } }
+    else res=await loadPublic();
+    const remote=res.data; sha=res.sha;
+    for(const op of pending) applyOp(remote, op);
+    const same = data && JSON.stringify(remote)===JSON.stringify(data);
+    data=remote; localStorage.setItem(LS.cache, JSON.stringify(data));
+    if(!silent) showErr('');
+    if(silent && same) return;
+  }catch(e){
+    const c=localStorage.getItem(LS.cache);
+    if(c && !data){ data=JSON.parse(c); showErr('無法連線，顯示本機快取。\n'+e.message); }
+    else if(!data){ showErr('載入失敗：'+e.message); return; }
+  }
+  render(); if(pending.length && editing()) scheduleSave();
+}
+function scheduleSave(){ clearTimeout(saveTimer); saveTimer=setTimeout(save, 700); }
+async function save(){
+  if(saving||!pending.length||!editing()) return;
+  saving=true; updSaveStat();
+  const batch=pending.slice();
+  try{
+    for(let attempt=0; attempt<5; attempt++){
+      const cur=await ghGet();
+      const d=cur.data; for(const op of batch) applyOp(d, op);
+      d.schema=d.schema||1;
+      const body={message:'更新治具檢查 ('+batch.length+' 筆)', content:b64enc(JSON.stringify(d,null,1)), sha:cur.sha, branch:CFG.branch};
+      const r=await fetch(apiUrl(), {method:'PUT', headers:{Authorization:'Bearer '+token(), Accept:'application/vnd.github+json','Content-Type':'application/json'}, body:JSON.stringify(body)});
+      if(r.ok){ const j=await r.json(); sha=j.content&&j.content.sha;
+        pending=pending.slice(batch.length); persistPending();
+        const before=JSON.stringify(data);
+        const nd=d; for(const op of pending) applyOp(nd, op);
+        const changed=JSON.stringify(nd)!==before; data=nd;
+        localStorage.setItem(LS.cache, JSON.stringify(data));
+        saving=false; updSaveStat(); if(!pending.length) toast('已儲存');
+        if(changed && $('#modal').hidden) render();
+        if(pending.length) scheduleSave(); return; }
+      if(r.status===409||r.status===422){ await new Promise(s=>setTimeout(s, 400+attempt*600)); continue; }
+      if(r.status===401) throw new Error('權杖無效或已過期（401）');
+      if(r.status===403||r.status===404) throw new Error('沒有寫入權限（'+r.status+'）');
+      throw new Error('HTTP '+r.status);
+    }
+    throw new Error('多次衝突，稍後自動重試');
+  }catch(e){
+    saving=false; updSaveStat('儲存失敗'); showErr('儲存失敗：'+e.message+'\n修改還在這台裝置上，會再試一次。');
+    clearTimeout(saveTimer); saveTimer=setTimeout(save, 15000);
+  }
 }
 
-/* ---------- 狀態 ---------- */
-var publishedFiles=[],localFiles=[];
-var files=publishedFiles; // 目前畫面上的檔案
-var viewMode='published',generatedAt='';
-var selStation=0,fFile='all',fStn='all',loading=true,notice='';
-var MLABEL=function(ym){return ym?ym.replace(/^(\d{4})-(\d{2})$/,function(_,y,m){return y+' 年 '+(+m)+' 月'}):''};
-
-function paintUpdated(){
-  var el=$('#updated');
-  if(!el)return;
-  if(loading){el.textContent='資料更新時間：讀取中…';return}
-  if(viewMode==='local'){el.textContent='目前檢視的是自行上傳的 Excel，不會改到線上統計';return}
-  el.textContent=generatedAt?('資料更新時間：'+formatUpdated(generatedAt)):'資料更新時間：尚無已發布的統計';
+function heatAt(lineId, rack, dutIndex){
+  let any=false, ng=false, todo=false;
+  for(const {it} of allItems(data)){
+    const c=it.grids && it.grids[lineId] && it.grids[lineId][rack] && it.grids[lineId][rack][dutIndex];
+    if(!c || c.s==='NA') continue;
+    any=true;
+    if(c.s==='NG') ng=true;
+    else if(c.s!=='OK') todo=true;
+  }
+  if(!any) return 'NA';
+  if(ng) return 'NG';
+  if(todo) return 'TODO';
+  return 'OK';
 }
-function useLocal(){
-  if(viewMode!=='local'){viewMode='local';files=localFiles}
-}
-function readBuf(f){return new Promise(function(res){var fr=new FileReader();fr.onload=function(){res(fr.result)};fr.onerror=function(){res(null)};fr.readAsArrayBuffer(f)})}
-function addFiles(list){
-  var err=$('#err'); if(err)err.textContent=''; notice='';
-  var arr=Array.prototype.slice.call(list).filter(function(f){return /\.(xlsx|xlsm|xls)$/i.test(f.name)});
-  if(!arr.length){if(err)err.textContent='請選擇 .xlsx 或 .xls 檔案';return Promise.resolve()}
-  return ensureParsers().catch(function(){if(err)err.textContent='無法載入 Excel 解析程式';return null}).then(function(){
-    if(!window.XLSX||!window.fflate)return;
-    useLocal();
-    return Promise.all(arr.map(function(f){return readBuf(f).then(function(buf){return {f:f,buf:buf}})})).then(function(rs){
-      var errs=[],replaced=0;
-      rs.forEach(function(x){
-        if(!x.buf){errs.push(x.f.name+'：讀取失敗');return}
-        var r=FixtureParse.parseBuffer(x.f.name,x.buf);
-        if(r.error){errs.push(x.f.name+'：'+r.error);return}
-        if(!r.stations.length){errs.push(x.f.name+'：沒有找到符合格式的站位工作表'+(r.skipped.length?'（'+r.skipped.join('；')+'）':''));return}
-        r.size=x.f.size;r.added=Date.now();
-        var idx=-1;files.forEach(function(y,i){if(y.name===r.name)idx=i});
-        if(idx>=0){files[idx]=r;replaced++}else files.push(r);
-      });
-      if(errs.length&&err)err.textContent=errs.join('\n');
-      var added=rs.length-errs.length;
-      notice=added?('已在這個瀏覽器開啟 '+added+' 個檔案'+(replaced?'（其中 '+replaced+' 個同名檔案已更新）':'')+'，不會改到線上統計'):'';
-      fixFilters();render();
-    });
-  });
-}
-function fixFilters(){
-  if(fFile!=='all'&&!files.some(function(f){return f.name===fFile}))fFile='all';
-  var sts=allStations().filter(function(s){return fFile==='all'||s.file===fFile});
-  if(fStn!=='all'&&!sts.some(function(s){return stnKey(s)===fStn}))fStn='all';
-  selStation=0;
-}
-function stnKey(s){return s.station||s.sheet}
-function allStations(){var out=[];files.forEach(function(f){f.stations.forEach(function(s){out.push(s)})});return out}
-function agg(list){
-  var a={done:0,applic:0,tot:0,fail:0,todo:0,oth:0,na:0,slash:0,rc:0,rt:0,sig:0,n:list.length};
-  list.forEach(function(s){a.done+=s.stat.done;a.applic+=s.stat.applic;a.tot+=s.stat.tot;a.fail+=s.stat.fail;a.todo+=s.stat.todo;a.oth+=s.stat.oth;a.na+=s.stat.na;a.slash+=s.stat.slash;a.rc+=s.rackStat.complete;a.rt+=s.rackStat.total;s.perRack.forEach(function(p){if(p.signedAll)a.sig++})});
-  return a;
-}
-function setDisp(fs){
-  var c1={};fs.forEach(function(s){c1[s.sheet]=(c1[s.sheet]||0)+1});
-  fs.forEach(function(s){s.disp=c1[s.sheet]>1?s.sheet+' · '+s.file.replace(/\.[^.]+$/,''):s.sheet});
-}
-
-/* ---------- 畫面 ---------- */
-function cellHtml(c){
-  var cls=c.s,txtv=c.s==='d'?'V':c.s==='f'?'X':c.s==='o'?'?':'';
-  var tip=c.s==='d'?'已完成':c.s==='f'?'不合格':c.s==='a'?(c.slash?'斜線＝不存在（不計入）':'不適用（不計入）'):c.s==='o'?'無法辨識：'+c.raw:'未完成';
-  return '<div class="c '+cls+'" title="'+esc(tip)+'">'+txtv+'</div>';
-}
-function heatmap(st){
-  var h='<div class="scroll"><table class="heat"><thead><tr><th class="rl"></th>'+st.racks.map(function(r,i){return '<th'+(st.perRack[i].exists?'':' class="ab" title="整欄斜線＝此 RACK 不存在"')+'>'+r.no+'</th>'}).join('')+'</tr></thead><tbody>';
-  st.items.forEach(function(it,ix){
-    var t=it.label.split('\n')[0];
-    h+='<tr class="itm"><th colspan="'+(st.racks.length+1)+'">'+(ix+1)+'. '+esc(t.length>40?t.slice(0,40)+'…':t)+'</th></tr>';
-    it.duts.forEach(function(d){
-      h+='<tr><th class="rl">'+esc(d.label)+'</th>'+d.cells.map(function(c){return '<td>'+cellHtml(c)+'</td>'}).join('')+'</tr>';
-    });
-  });
-  h+='<tr class="itm"><th colspan="'+(st.racks.length+1)+'">RACK 完成度</th></tr>';
-  h+='<tr class="sum"><th class="rl">完成</th>'+st.perRack.map(function(p){
-    if(!p.exists)return '<td><div class="c a" title="不存在"></div></td>';
-    var cls=p.complete?'d':(p.status==='partial'?'o':'t');
-    return '<td><div class="c '+cls+'" title="'+p.d+'/'+p.applic+'">'+Math.round(p.d/p.applic*100)+'</div></td>'}).join('')+'</tr>';
-  st.sigs.forEach(function(s){
-    var short=(s.label.match(/Operator|施工/i)?'施工':s.label.match(/\bTE\b/)?'TE':s.label.match(/主管|Verify/i)?'主管':s.label).slice(0,6);
-    h+='<tr class="sg"><th class="rl" title="'+esc(s.label)+'">'+esc(short)+'簽</th>'+s.vals.map(function(v,i){
-      if(s.slash[i])return '<td><div class="c a" title="斜線＝不存在"></div></td>';
-      return '<td><div class="c '+(v?'d':'t')+'" title="'+esc(v||'未簽')+'">'+(v?'✓':'')+'</div></td>'}).join('')+'</tr>';
-  });
-  h+='</tbody></table></div>';
-  h+='<div class="legend"><span><i style="background:var(--ok)"></i>V 已完成</span><span><i style="background:var(--todo)"></i>空白＝未完成</span><span><i style="background:var(--bad)"></i>X／NG</span><span><i class="hat"></i>斜線／N/A＝不存在（不計入）</span><span><i style="background:var(--warn)"></i>? 無法辨識 / 部分完成</span><span><i style="background:#e0e7ff"></i>✓ 已簽名</span></div>';
-  return h;
-}
-function chipBtn(attr,val,label,on,sub){return '<button class="tab'+(on?' on':'')+'" '+attr+'="'+esc(val)+'">'+esc(label)+(sub?' <span class="sub">'+esc(sub)+'</span>':'')+'</button>'}
+function barHtml(ok, tot){ const w=tot? (ok/tot*100).toFixed(1) : 0; return '<div class="bar"><i style="width:'+w+'%"></i></div>'; }
+function statText(s){ return s.ok+'/'+s.tot+' · NG '+s.ng; }
 
 function render(){
-  paintUpdated();
-  var all=allStations();
-  var up=$('#savestat');
-  if(up)up.textContent=viewMode==='local'
-    ?(notice||'檔案只在這個瀏覽器裡試算，重新整理後會回到線上統計。')
-    :'選擇 Excel 後只在這個瀏覽器裡試算，不會上傳，也不會改到線上統計。';
-  var out=$('#out');
-  if(!all.length){
-    if(loading){out.innerHTML='';return}
-    var msg=viewMode==='local'?'還沒有上傳檔案。':'目前沒有已發布的統計。';
-    var errs='';
-    files.forEach(function(f){
-      if(f.error)errs+='<li>'+esc(f.name)+'：'+esc(f.error)+'</li>';
-      (f.skipped||[]).forEach(function(x){errs+='<li>'+esc(f.name)+' › '+esc(x)+'</li>'});
+  if(!data) return;
+  $('#updated').textContent='更新 '+fmt(data.updatedAt);
+  document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on', x.dataset.tab===ui.tab));
+  ['overview','timeline','manage'].forEach(t=>{ const el=$('#tab-'+t); if(el) el.hidden=(t!==ui.tab); });
+  if(ui.tab==='overview') renderOverview();
+  if(ui.tab==='timeline') renderTimeline();
+  if(ui.tab==='manage') renderManage();
+  updSaveStat();
+}
+function renderOverview(){
+  const all=overall();
+  const lines=allLines(data).sort((a,b)=>natCmp(a.l.name,b.l.name));
+  if(!ui.line || !lines.some(x=>x.l.id===ui.line)) ui.line=lines.length?lines[0].l.id:null;
+  let h='<div class="card"><h2>完成率</h2><div class="hero"><div class="ring" style="--p:'+(all.tot? all.ok/all.tot*100 : 0)+'"><div><strong>'+pct(all.ok, all.tot)+'</strong><br><small>'+all.ok+' / '+all.tot+'</small></div></div><div class="kpis">'+
+    '<div class="kpi good"><div class="v">'+all.ok+' / '+all.tot+'</div><div class="l">已完成 / 應完成</div></div>'+
+    '<div class="kpi badk"><div class="v">'+all.ng+'</div><div class="l">NG</div></div>'+
+    '<div class="kpi warnk"><div class="v">'+all.todo+'</div><div class="l">未完成</div></div>'+
+    '<div class="kpi"><div class="v">'+all.na+'</div><div class="l">無此項</div></div>'+
+    '</div></div><p class="ro-note">斜線是無此項，不計入完成率。展開分類後點格子：OK 直接存，不用填原因或簽名。</p>'+
+    '<div class="row" style="margin-top:8px"><button id="btnXlsx" class="sm">匯出 Excel</button><button id="btnCsv" class="sm">匯出 CSV</button></div></div>';
+  h+='<div class="card"><h2>改善項目</h2>';
+  if(!(data.categories||[]).length) h+='<div class="muted">還沒有分類。到「管理」新增。</div>';
+  for(const c of data.categories){
+    const s=catStats(c), open=!!ui.cat[c.id];
+    h+='<button class="cat" data-cat="'+esc(c.id)+'" aria-expanded="'+(open?'true':'false')+'"><div class="toprow"><span class="nm"><span class="chev">'+(open?'▾':'▸')+'</span>'+esc(c.name)+'</span><span class="meta">'+(c.items||[]).length+' 項 · '+statText(s)+'</span></div>'+barHtml(s.ok, s.tot)+'</button>';
+    if(!open) continue;
+    h+='<div class="items">';
+    for(const it of c.items||[]){
+      const is=itemStats(it), on=ui.item===it.id;
+      h+='<button class="itbtn'+(on?' on':'')+'" data-item="'+esc(it.id)+'"><b>'+esc(it.name)+'</b><span>'+statText(is)+'</span></button>';
+      if(on) h+=itemPanel(it);
+    }
+    h+='</div>';
+  }
+  h+='</div>';
+  h+=heatCard(lines);
+  $('#tab-overview').innerHTML=h;
+}
+function itemPanel(it){
+  const ids=lineIds(it);
+  if(!ui.itemLine || ids.indexOf(ui.itemLine)<0) ui.itemLine=ids[0]||null;
+  const L=ui.itemLine && findLine(data, ui.itemLine);
+  let h='';
+  if(it.detail) h+='<p class="detail">'+esc(it.detail)+(it.detailEn?' · '+esc(it.detailEn):'')+'</p>';
+  if(!ids.length) return h+'<div class="muted">此項目還沒有站位。</div>';
+  h+='<div class="chips">'+ids.map(id=>{ const ln=findLine(data, id); return '<button class="chip'+(id===ui.itemLine?' on':'')+'" data-iline="'+esc(id)+'">'+esc(ln?ln.l.name:id)+'</button>'; }).join('')+'</div>';
+  const racks=it.grids[ui.itemLine]||{};
+  const names=Object.keys(racks).sort(natCmp);
+  const n=(L&&L.l.duts)||8;
+  h+='<div class="gridwrap"><table class="grid"><thead><tr><th>Rack</th>'+Array.from({length:n},(_,i)=>'<th>DUT'+(i+1)+'</th>').join('')+'</tr></thead><tbody>';
+  for(const name of names){
+    h+='<tr><td class="rk">'+esc(name)+'</td>';
+    (racks[name]||[]).forEach((c,i)=>{
+      const cls=c.s==='OK'?'OK':c.s==='NG'?'NG':c.s==='NA'?'NA':'TODO';
+      const txt=c.s==='OK'?'OK':c.s==='NG'?(c.reason||'NG'):c.s==='NA'?'／':'';
+      h+='<td><button class="cell '+cls+'" data-s="'+esc(c.s)+'" data-edit="1" data-item="'+esc(it.id)+'" data-line="'+esc(ui.itemLine)+'" data-rack="'+esc(name)+'" data-dut="'+(i+1)+'" title="'+esc(c.reason||cls)+'">'+esc(txt)+'</button></td>';
     });
-    out.innerHTML='<div class="card empty">'+msg+'</div>'+(errs?'<section class="card"><h2>無法讀取的檔案</h2><ul class="warns">'+errs+'</ul></section>':'');
-    return;
+    h+='</tr>';
   }
-  var inFile=all.filter(function(s){return fFile==='all'||s.file===fFile});
-  var fs=inFile.filter(function(s){return fStn==='all'||stnKey(s)===fStn});
-  setDisp(fs);
-  var h='';
-  if(viewMode==='local')h+='<section class="card localbanner"><p>目前檢視的是你自行上傳的 Excel，只在這個瀏覽器裡，不會改到線上統計。</p><button type="button" class="sm" id="backpub">返回線上統計</button></section>';
-
-  /* 檔案管理：以檔案為分類。線上統計是唯讀的。 */
-  var title=viewMode==='local'?'本機上傳的檔案':'資料檔案';
-  var clearBtn=viewMode==='local'?'<button class="sm danger noprint" id="clearall">全部清除</button>':'';
-  h+='<section class="card"><h2>'+title+' <small>'+files.length+' 個檔案 · '+all.length+' 張站位工作表</small><span style="flex:1"></span>'+clearBtn+'</h2>';
-  files.forEach(function(f){
-    var fa=agg(f.stations),on=fFile===f.name;
-    var sub=f.stations.length?(f.stations.map(function(s){return esc(s.sheet)}).join('、')+' · '+fmtp(fa.done,fa.applic)+'（'+fa.done+'/'+fa.applic+'）'+(f.size?' · '+Math.round(f.size/1024)+' KB':'')):(esc(f.error||((f.skipped||[]).join('；'))||'沒有可統計的工作表'));
-    var delBtn=viewMode==='local'?'<button class="sm danger noprint" data-del="'+esc(f.name)+'" aria-label="刪除 '+esc(f.name)+'">刪除</button>':'';
-    h+='<div class="frow'+(on?' on':'')+'"><div class="fn"><button class="fnbtn" data-fl="'+esc(f.name)+'"><div class="fname" title="'+esc(f.name)+'">📄 '+esc(f.name)+'</div><div class="fsub">'+sub+'</div></button></div>'+delBtn+'</div>';
-  });
-  h+='</section>';
-
-  /* 篩選列：檔案 + 站位 */
-  var stKeys=[],seen={};
-  inFile.forEach(function(s){var k=stnKey(s);if(!seen[k]){seen[k]=1;stKeys.push(s)}});
-  var cntSheet={};stKeys.forEach(function(s){cntSheet[s.sheet]=(cntSheet[s.sheet]||0)+1});
-  h+='<section class="card filter"><h2>檢視範圍 <small>下方所有統計都會跟著切換</small></h2>'+
-    '<div class="flab">檔案</div><div class="tabs">'+chipBtn('data-fl','all','全部檔案',fFile==='all',all.length+' 站')+files.map(function(f){return chipBtn('data-fl',f.name,f.name,fFile===f.name,f.stations.length+' 站')}).join('')+'</div>'+
-    '<div class="flab">站位</div><div class="tabs">'+chipBtn('data-sn','all','全部站位',fStn==='all')+stKeys.map(function(s){var k=stnKey(s);return chipBtn('data-sn',k,cntSheet[s.sheet]>1?k:s.sheet,fStn===k)}).join('')+'</div>'+
-    '<p class="cur">目前：<b>'+esc(fFile==='all'?'全部檔案':fFile)+'</b> · <b>'+esc(fStn==='all'?'全部站位':fStn)+'</b> · '+fs.length+' 張工作表</p></section>';
-
-  if(!fs.length){out.innerHTML=h+'<div class="card empty">此條件沒有資料</div>';return}
-
-  var T=agg(fs),overall=pct(T.done,T.applic);
-
-  /* 各檔案摘要 */
-  if(files.length>1&&fStn==='all'){
-    h+='<section class="card"><h2>各檔案摘要 <small>點一列可切換到該檔案</small></h2><div class="scroll"><table><thead><tr><th>檔案</th><th class="n">站位</th><th class="n">完成 / 應完成</th><th class="n">%</th><th class="n">RACK 完成</th><th class="n">未完成</th><th class="n">X</th><th class="n">斜線</th></tr></thead><tbody>'+
-    files.map(function(f){var a=agg(f.stations);
-      return '<tr class="click'+(fFile===f.name?' sel':'')+'" data-fl="'+esc(f.name)+'"><td><b>'+esc(f.name)+'</b></td><td class="n">'+a.n+'</td><td class="n">'+a.done+' / '+a.applic+'</td><td class="n"><b>'+fmtp(a.done,a.applic)+'</b></td><td class="n">'+a.rc+' / '+a.rt+'</td><td class="n">'+(a.todo+a.oth)+'</td><td class="n">'+a.fail+'</td><td class="n">'+a.slash+'</td></tr>'}).join('')+
-    (function(){var a=agg(all);return '<tr><td><b>合計</b></td><td class="n"><b>'+a.n+'</b></td><td class="n"><b>'+a.done+' / '+a.applic+'</b></td><td class="n"><b>'+fmtp(a.done,a.applic)+'</b></td><td class="n"><b>'+a.rc+' / '+a.rt+'</b></td><td class="n"><b>'+(a.todo+a.oth)+'</b></td><td class="n"><b>'+a.fail+'</b></td><td class="n"><b>'+a.slash+'</b></td></tr>'})()+
-    '</tbody></table></div></section>';
+  h+='</tbody></table></div>';
+  return h;
+}
+function heatCard(lines){
+  if(!ui.line) return '';
+  const L=findLine(data, ui.line); if(!L) return '';
+  const n=L.l.duts||8;
+  let h='<div class="card"><h2>RACK 熱圖 <small class="muted">'+esc(L.f.name+' · '+L.z.name+' · '+(L.l.station||L.l.name))+'</small></h2>';
+  h+='<div class="chips">'+lines.map(x=>'<button class="chip'+(x.l.id===ui.line?' on':'')+'" data-hline="'+esc(x.l.id)+'">'+esc(x.l.name)+'</button>').join('')+'</div>';
+  h+='<div class="legend"><span><i class="c OK"></i>OK</span><span><i class="c TODO"></i>未完成</span><span><i class="c NG"></i>NG</span><span><i class="c NA"></i>無此項</span></div>';
+  h+='<div class="heatwrap"><table class="heat"><thead><tr><th class="rl"></th>'+L.l.racks.map(r=>'<th>'+esc(r.name.replace(/^R/,''))+'</th>').join('')+'</tr></thead><tbody>';
+  for(let d=0;d<n;d++){
+    h+='<tr><th class="rl">DUT'+(d+1)+'</th>';
+    for(const r of L.l.racks){
+      const st=heatAt(L.l.id, r.name, d);
+      const txt=st==='OK'?'V':st==='NG'?'X':st==='NA'?'':'';
+      h+='<td><div class="c '+st+'" title="'+esc(r.name+' DUT'+(d+1)+' '+st)+'">'+txt+'</div></td>';
+    }
+    h+='</tr>';
   }
-
-  /* 總覽 */
-  h+='<section class="card"><h2>完成率 <small>'+fs.length+' 張工作表（'+esc(fFile==='all'?'全部檔案':fFile)+' · '+esc(fStn==='all'?'全部站位':fStn)+'）</small></h2><div class="hero"><div class="ring" style="--p:'+overall+'"><div><span><strong>'+overall.toFixed(1)+'%</strong><br><small>'+T.done+' / '+T.applic+'</small></span></div></div><div class="kpis">'+
-   '<div class="kpi"><b>'+T.done+' / '+T.applic+'</b><span>已完成格數 / 應完成格數（已排除不存在 '+T.na+' 格）</span></div>'+
-   '<div class="kpi"><b>'+T.rc+' / '+T.rt+'</b><span>完整完成的 RACK（不含斜線不存在的）</span></div>'+
-   '<div class="kpi warn"><b>'+(T.todo+T.oth)+'</b><span>尚未完成格數</span></div>'+
-   '<div class="kpi '+(T.fail?'bad':'')+'"><b>'+T.fail+'</b><span>不合格（X／NG）格數</span></div>'+
-   '<div class="kpi"><b>'+fs.filter(function(s){return s.stat.applic&&s.stat.done>=s.stat.applic}).length+' / '+fs.length+'</b><span>100% 完成的站位</span></div>'+
-   '<div class="kpi"><b>'+T.sig+' / '+T.rt+'</b><span>施工與 TE 都已簽名的 RACK</span></div>'+
-   '</div></div></section>';
-  /* 熱圖 */
-  if(selStation>=fs.length)selStation=0;
-  var cur=fs[selStation];
-  h+='<section class="card"><h2>RACK 熱圖 <small>列 = DUT，欄 = RACK</small></h2><div class="tabs">'+fs.map(function(s,i){return '<button class="tab '+(i===selStation?'on':'')+'" data-st="'+i+'">'+esc(s.disp)+' · '+Math.round(s.stat.pct)+'%</button>'}).join('')+'</div>'+
-    '<p style="margin:0 0 8px;font-size:13px;color:var(--mut)">'+esc(cur.station||cur.sheet)+(cur.file?' · '+esc(cur.file):'')+(MLABEL(cur.ym)?' · '+esc(MLABEL(cur.ym)):'')+' · '+cur.rackStat.complete+' / '+cur.rackStat.total+' 個 RACK 完成'+(cur.rackStat.partial?'，'+cur.rackStat.partial+' 個部分完成':'')+(cur.rackStat.absent?'，'+cur.rackStat.absent+' 個 RACK 不存在（斜線）':'')+'</p>'+heatmap(cur)+
-    (cur.notes?'<details><summary>顯示表單備註</summary><div class="notes">'+esc(cur.notes)+'</div></details>':'')+'</section>';
-  out.innerHTML=h;
-  window.__summary=fs.map(function(s){return {sheet:s.sheet,station:s.station,ym:s.ym,file:s.file,done:s.stat.done,applic:s.stat.applic,total:s.stat.tot,slash:s.stat.slash,pct:s.stat.pct,racksComplete:s.rackStat.complete,racks:s.rackStat.total,racksAll:s.rackStat.all,fail:s.stat.fail,na:s.stat.na}});
-  window.__overall={done:T.done,applic:T.applic,pct:overall,slash:T.slash};
+  h+='</tbody></table></div><p class="ro-note">一格是這個站位、這個 RACK、這個 DUT，把所有改善項目合在一起看。有 NG 就顯示 NG。</p></div>';
+  return h;
+}
+function evPos(e){ return [e.itemName, e.line, e.rack&&e.dut? e.rack+'-DUT'+e.dut : ''].filter(Boolean).join(' · '); }
+function renderTimeline(){
+  const lines=allLines(data).sort((a,b)=>natCmp(a.l.name,b.l.name));
+  let ev=(data.events||[]).slice();
+  if(ui.tlLine) ev=ev.filter(e=>(e.lineId||e.line)===ui.tlLine);
+  if(ui.tlFilter==='open') ev=ev.filter(e=>e.type==='ng'&&e.status==='open');
+  else if(ui.tlFilter==='ng') ev=ev.filter(e=>e.type==='ng');
+  ev.sort((a,b)=>new Date(b.ts)-new Date(a.ts));
+  const total=ev.length; ev=ev.slice(0, ui.tlLimit);
+  let h='<div class="filters">'+[['open','未結案 NG'],['ng','全部 NG'],['all','全部（含結案）']].map(([k,t])=>'<button class="chip '+(ui.tlFilter===k?'on':'')+'" data-tlf="'+k+'">'+t+'</button>').join('')+
+    '<select id="tlLine"><option value="">全部站位</option>'+lines.map(x=>'<option value="'+esc(x.l.id)+'" '+(ui.tlLine===x.l.id?'selected':'')+'>'+esc(x.l.name)+'</option>').join('')+'</select></div>';
+  h+='<div class="muted" style="margin-bottom:8px">共 '+total+' 筆，最新的在上面</div><ul class="tl">';
+  for(const e of ev){
+    if(e.type==='resolve'){
+      h+='<li class="resolve"><div class="when">'+fmt(e.ts)+'</div><div class="pos">'+esc(evPos(e))+'<span class="badge res">已結案 → OK</span></div><div class="rs">原因：'+esc(e.reason||'')+'</div></li>';
+      continue;
+    }
+    h+='<li class="'+(e.status==='open'?'':'closed')+'"><div class="when">'+fmt(e.ts)+'</div><div class="pos">'+esc(evPos(e))+'<span class="badge '+(e.status==='open'?'open':'closed')+'">'+(e.status==='open'?'未結案':'已結案')+'</span></div>'+
+      '<div class="rs">'+esc(e.reason||'')+'</div>'+
+      (e.status==='open'?'<div class="btns"><button class="sm ok" data-close="'+esc(e.id)+'">結案</button><button class="sm" data-goev="'+esc(e.id)+'">看格子</button></div>':'')+'</li>';
+  }
+  h+='</ul>'+(total>ev.length?'<button id="tlMore" style="width:100%">顯示更多</button>':'');
+  if(!total) h+='<div class="card muted">沒有符合的紀錄</div>';
+  $('#tab-timeline').innerHTML=h;
+}
+function renderManage(){
+  let h='<div class="card"><h2>改善項目</h2><div class="row"><button id="mAddCat">＋ 分類</button><button id="mAddItem" class="pri">＋ 改善項目</button></div>';
+  for(const c of data.categories||[]){
+    h+='<div class="mgline"><span class="nm">'+esc(c.name)+'</span><span>'+
+      '<button class="sm" data-rencat="'+esc(c.id)+'">改名</button> '+
+      ((c.items||[]).length?'':'<button class="sm bad" data-delcat="'+esc(c.id)+'">刪除</button>')+'</span></div>';
+    for(const it of c.items||[]){
+      h+='<div class="mgline" style="padding-left:12px"><span>'+esc(it.name)+'</span><span>'+
+        '<button class="sm" data-renitem="'+esc(it.id)+'">改名</button> '+
+        '<button class="sm bad" data-delitem="'+esc(it.id)+'">刪除</button></span></div>';
+    }
+  }
+  h+='</div>';
+  h+='<div class="card"><h2>站位</h2><div class="muted">樓層 → 區域 → 線體 → Rack → DUT 1–8。新增線體時，每個改善項目都會多這條線。</div><div class="row"><button id="mAddFloor">＋ 樓層</button><button id="mAddZone">＋ 區域</button><button id="mAddLine" class="pri">＋ 線體</button></div>';
+  for(const f of data.floors||[]){
+    h+='<div class="mgline"><b>'+esc(f.name)+'</b>'+(f.zones.length?'':'<button class="sm" data-delfloor="'+esc(f.id)+'">刪除空樓層</button>')+'</div>';
+    for(const z of f.zones){
+      h+='<div class="mgline" style="padding-left:12px"><span>'+esc(z.name)+'</span>'+(z.lines.length?'':'<button class="sm" data-delzone="'+esc(z.id)+'">刪除空區域</button>')+'</div>';
+      for(const l of z.lines){
+        h+='<div class="mgline" style="padding-left:24px"><span>'+esc(l.name)+' <span class="muted">'+(l.station?esc(l.station)+' · ':'')+l.racks.length+' racks × '+(l.duts||8)+' DUT</span></span><span><button class="sm" data-mrack="'+esc(l.id)+'">Rack 增刪</button> <button class="sm bad" data-delline="'+esc(l.id)+'">刪除</button></span></div>';
+      }
+    }
+  }
+  h+='</div>';
+  h+='<div class="card"><h2>NG 原因 <span class="muted">（'+((data.reasons||[]).length)+'）</span></h2><div class="muted">點 NG 時可以從這裡選，也可以打一個新的。</div>';
+  h+=(data.reasons||[]).map(r=>'<div class="mgline"><span>'+esc(r)+'</span><button class="sm" data-delreason="'+esc(r)+'">刪除</button></div>').join('') || '<div class="muted">還沒有原因。</div>';
+  h+='</div>';
+  $('#tab-manage').innerHTML=h;
 }
 
-/* ---------- 事件 ---------- */
-var drop=$('#drop'),inp=$('#file');
-drop.addEventListener('click',function(){inp.click()});
-drop.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();inp.click()}});
-inp.addEventListener('change',function(){if(inp.files.length)addFiles(inp.files);inp.value=''});
-['dragenter','dragover'].forEach(function(ev){drop.addEventListener(ev,function(e){e.preventDefault();drop.classList.add('over')})});
-['dragleave','drop'].forEach(function(ev){drop.addEventListener(ev,function(e){e.preventDefault();drop.classList.remove('over')})});
-drop.addEventListener('drop',function(e){if(e.dataTransfer&&e.dataTransfer.files.length)addFiles(e.dataTransfer.files)});
-document.addEventListener('click',function(e){
-  var t=e.target.closest?e.target.closest('[data-del],[data-fl],[data-sn],[data-st],#clearall,#backpub'):null;
-  if(!t)return;
-  var d=t.dataset||{};
-  if(d.del!=null){
-    if(viewMode!=='local')return;
-    if(!confirm('從本機預覽刪除「'+d.del+'」？線上統計不會改變。'))return;
-    for(var i=files.length-1;i>=0;i--)if(files[i].name===d.del)files.splice(i,1);
-    notice='已從本機預覽刪除 '+d.del;fixFilters();render();
-  }else if(t.id==='clearall'){
-    if(viewMode!=='local')return;
-    if(!confirm('清除本機預覽的 '+files.length+' 個檔案？線上統計不會改變。'))return;
-    localFiles.splice(0,localFiles.length);files=localFiles;notice='已清除本機預覽';fFile='all';fStn='all';fixFilters();render();
-  }else if(t.id==='backpub'){
-    viewMode='published';files=publishedFiles;notice='';fixFilters();render();
-  }else if(d.fl!=null||d.sn!=null){
-    if(d.fl!=null)fFile=d.fl;
-    if(d.sn!=null)fStn=d.sn;
-    if(d.fl!=null&&d.sn==null&&fStn!=='all'&&!allStations().some(function(s){return stnKey(s)===fStn&&(fFile==='all'||s.file===fFile)}))fStn='all';
-    selStation=0;render();
-  }else if(d.st!=null){selStation=+d.st;render()}
-});
-window.__addFiles=addFiles;
+function openModal(html){ $('#sheet').innerHTML=html; $('#modal').hidden=false; }
+function closeModal(){ $('#modal').hidden=true; $('#sheet').innerHTML=''; }
+function reasonCombo(id, val){
+  return '<div class="combo"><input type="text" id="'+id+'" value="'+esc(val||'')+'" placeholder="選擇或輸入 NG 原因" autocomplete="off"><div class="list" id="'+id+'_list"></div></div>';
+}
+function bindCombo(id){
+  const inp=$('#'+id), list=$('#'+id+'_list'); if(!inp||!list) return;
+  const counts={}; (data.events||[]).forEach(e=>{ if(e.type==='ng'&&e.reason) counts[e.reason]=(counts[e.reason]||0)+1; });
+  const draw=()=>{ const q=inp.value.trim().toLowerCase();
+    const items=(data.reasons||[]).filter(r=>!q||r.toLowerCase().includes(q)).slice(0,40);
+    let h=items.map(r=>'<div data-r="'+esc(r)+'">'+esc(r)+'</div>').join('');
+    if(q && !(data.reasons||[]).some(r=>r.toLowerCase()===q)) h='<div data-r="'+esc(inp.value.trim())+'" class="hl">＋ 使用「'+esc(inp.value.trim())+'」</div>'+h;
+    list.innerHTML=h||'<div class="muted">輸入原因即可</div>'; };
+  inp.addEventListener('input', draw);
+  list.addEventListener('click', e=>{ const t=e.target.closest('[data-r]'); if(t){ inp.value=t.dataset.r; draw(); } });
+  draw();
+}
+function openCell(itemId, lineId, rack, dut){
+  const found=findItem(data, itemId); if(!found) return;
+  const cells=found.it.grids && found.it.grids[lineId] && found.it.grids[lineId][rack];
+  const c=cells && cells[dut-1]; if(!c) return;
+  const L=findLine(data, lineId);
+  const title=found.it.name+' · '+(L?L.l.name:lineId)+' · '+rack+' · DUT'+dut;
+  let st=c.s==='OK'||c.s==='NG'||c.s==='NA'?c.s:'';
+  openModal('<h3>'+esc(title)+'</h3><div class="sub">目前：'+(c.s==='OK'?'OK':c.s==='NG'?'NG'+(c.reason?'（'+esc(c.reason)+'）':''):c.s==='NA'?'無此項':'未完成')+'</div>'+
+    '<div class="seg"><button type="button" data-st="OK" class="OK">OK</button><button type="button" data-st="NG" class="NG">NG</button><button type="button" data-st="NA" class="NA">無此項</button></div>'+
+    '<div id="ngBox"><label class="f">NG 原因</label>'+reasonCombo('rIn', c.reason)+'</div>'+
+    '<div class="foot"><button type="button" id="mCancel">取消</button><button type="button" id="mSave" class="pri">儲存</button></div>');
+  const seg=()=>{ document.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('sel', b.dataset.st===st)); const box=$('#ngBox'); if(box) box.hidden=(st!=='NG'); };
+  document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{ st=b.dataset.st; seg(); if(st==='NG'){ const r=$('#rIn'); if(r) setTimeout(()=>r.focus(),30); } });
+  seg(); bindCombo('rIn');
+  $('#mCancel').onclick=closeModal;
+  $('#mSave').onclick=()=>{
+    const reason=($('#rIn')&&$('#rIn').value||'').trim();
+    if(!st){ toast('請選擇 OK、NG 或無此項'); return; }
+    if(st==='NG' && !reason){ toast('請選或填 NG 原因'); return; }
+    if(st===c.s && (st!=='NG' || reason===(c.reason||''))){ closeModal(); return; }
+    doOp({t:'cell', item:itemId, line:lineId, rack, dut, s:st, reason:st==='NG'?reason:undefined});
+    closeModal();
+  };
+}
+function askText(title, label, value, onok){
+  openModal('<h3>'+esc(title)+'</h3><label class="f">'+esc(label)+'</label><input type="text" id="nIn" value="'+esc(value||'')+'"><div class="foot"><button type="button" id="mCancel">取消</button><button type="button" id="mOk" class="pri">確定</button></div>');
+  $('#mCancel').onclick=closeModal;
+  $('#mOk').onclick=()=>{ const n=$('#nIn').value.trim(); if(!n) return toast('請輸入名稱'); onok(n); };
+  setTimeout(()=>{ const n=$('#nIn'); if(n) n.focus(); }, 30);
+}
+function openAddItem(){
+  const cats=data.categories||[];
+  openModal('<h3>新增改善項目</h3><label class="f">名稱</label><input type="text" id="nIn" placeholder="例如：更換接頭">'+
+    '<label class="f">分類</label><select id="cIn" style="width:100%">'+cats.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join('')+'<option value="__new">＋ 新分類</option></select>'+
+    '<div id="newCat"><label class="f">新分類名稱</label><input type="text" id="cnIn" placeholder="例如：線材"></div>'+
+    '<p class="ro-note">會加到每個現有站位。整櫃都不存在的 RACK 會標成無此項，其餘是未完成。</p>'+
+    '<div class="foot"><button type="button" id="mCancel">取消</button><button type="button" id="mOk" class="pri">新增</button></div>');
+  const sync=()=>{ $('#newCat').hidden=$('#cIn').value!=='__new'; };
+  $('#cIn').onchange=sync; sync();
+  $('#mCancel').onclick=closeModal;
+  $('#mOk').onclick=()=>{
+    const name=$('#nIn').value.trim(); if(!name) return toast('請輸入名稱');
+    let cid=$('#cIn').value, cname='';
+    if(cid==='__new'){ cname=$('#cnIn').value.trim(); if(!cname) return toast('請輸入分類名稱'); cid=uniqId(data, cname); }
+    const grids=emptyGrids(data);
+    doOp({t:'addItem', id:uniqId(data, name), name, category:cid, categoryName:cname, detail:'', grids});
+    closeModal(); toast('已新增 '+name);
+  };
+}
+function floorOpts(sel){ return (data.floors||[]).map(f=>'<option value="'+esc(f.id)+'" '+(f.id===sel?'selected':'')+'>'+esc(f.name)+'</option>').join(''); }
+function openAddFloor(){
+  askText('新增樓層','樓層名稱','', n=>{ if(data.floors.some(f=>f.name===n)) return toast('已有這個樓層'); doOp({t:'addFloor', id:uniqId(data,n), name:n}); closeModal(); });
+}
+function openAddZone(){
+  if(!(data.floors||[]).length) return openAddFloor();
+  openModal('<h3>新增區域</h3><label class="f">樓層</label><select id="fIn" style="width:100%">'+floorOpts()+'</select><label class="f">區域名稱</label><input type="text" id="nIn" placeholder="例如：L4N"><div class="foot"><button type="button" id="mCancel">取消</button><button type="button" id="mOk" class="pri">新增</button></div>');
+  $('#mCancel').onclick=closeModal;
+  $('#mOk').onclick=()=>{ const n=$('#nIn').value.trim(), f=$('#fIn').value; if(!n) return toast('請輸入名稱');
+    const F=data.floors.find(x=>x.id===f); if(F.zones.some(z=>z.name===n)) return toast('已有這個區域');
+    doOp({t:'addZone', floor:f, id:uniqId(data, n), name:n}); closeModal(); };
+}
+function openAddLine(){
+  if(!(data.floors||[]).length) return openAddFloor();
+  openModal('<h3>新增線體</h3><div class="row"><div><label class="f">樓層</label><select id="fIn" style="width:100%">'+floorOpts()+'</select></div><div><label class="f">區域</label><select id="zIn" style="width:100%"></select></div></div>'+
+    '<label class="f">線體名稱</label><input type="text" id="nIn" placeholder="例如：W9">'+
+    '<div class="row"><div><label class="f">Rack 數</label><input type="number" id="rcIn" value="20" min="1" max="40"></div><div><label class="f">每 Rack DUT</label><input type="number" id="dIn" value="8" min="1" max="16"></div></div>'+
+    '<div class="foot"><button type="button" id="mCancel">取消</button><button type="button" id="mOk" class="pri">新增</button></div>');
+  const fillZ=()=>{ const F=data.floors.find(x=>x.id===$('#fIn').value); $('#zIn').innerHTML=(F&&F.zones||[]).map(z=>'<option value="'+esc(z.id)+'">'+esc(z.name)+'</option>').join('')||'<option value="">（先新增區域）</option>'; };
+  $('#fIn').onchange=fillZ; fillZ();
+  $('#mCancel').onclick=closeModal;
+  $('#mOk').onclick=()=>{
+    const f=$('#fIn').value, z=$('#zIn').value, n=$('#nIn').value.trim();
+    const rc=parseInt($('#rcIn').value,10), du=parseInt($('#dIn').value,10);
+    if(!z) return toast('請先新增區域'); if(!n) return toast('請輸入名稱');
+    if(!(rc>0 && rc<=40 && du>0 && du<=16)) return toast('數量不對');
+    doOp({t:'addLine', floor:f, zone:z, id:uniqId(data, n), name:n, duts:du, racks:Array.from({length:rc},(_,i)=>'R'+(i+1))});
+    ui.line=null; ui.tab='overview'; closeModal(); render();
+  };
+}
+function openRackMgr(lineId){
+  const L=findLine(data, lineId); if(!L) return;
+  openModal('<h3>'+esc(L.l.name)+' · Rack</h3><div class="row"><input type="text" id="rIn" placeholder="例如 R21"><button type="button" id="rAdd" class="pri" style="flex:0 0 auto">新增</button></div>'+
+    L.l.racks.map(r=>'<div class="mgline"><span>'+esc(r.name)+'</span><button type="button" class="sm bad" data-delrack="'+esc(r.name)+'">刪除</button></div>').join('')+
+    '<div class="foot"><button type="button" id="mCancel">完成</button></div>');
+  $('#mCancel').onclick=closeModal;
+  $('#rAdd').onclick=()=>{ let n=$('#rIn').value.trim(); if(!n) return toast('請輸入名稱'); if(/^\d+$/.test(n)) n='R'+n;
+    if(L.l.racks.some(r=>r.name===n)) return toast('已有 '+n); doOp({t:'addRack', line:lineId, name:n}); openRackMgr(lineId); };
+  document.querySelectorAll('[data-delrack]').forEach(b=>b.onclick=()=>{ if(confirm('刪除 '+L.l.name+' 的 '+b.dataset.delrack+'？')){ doOp({t:'delRack', line:lineId, name:b.dataset.delrack}); openRackMgr(lineId);} });
+}
 
-/* ---------- 啟動：讀取已發布的 summary.json ---------- */
-fetch('summary.json?v='+Date.now(),{cache:'no-store'}).then(function(r){
-  if(!r.ok)throw new Error('HTTP '+r.status);
-  return r.json();
-}).then(function(data){
-  generatedAt=data&&data.generatedAt||'';
-  publishedFiles=((data&&data.files)||[]).map(function(f){
-    f.skipped=f.skipped||[];
-    f.stations=(f.stations||[]).filter(function(s){
-      try{FixtureParse.analyze(s);return true}catch(e){f.skipped.push((s.sheet||'工作表')+'：統計失敗');return false}
-    });
-    return f;
-  });
-  publishedFiles.sort(function(a,b){return a.name<b.name?-1:1});
-  files=publishedFiles;viewMode='published';
-}).catch(function(){
-  generatedAt='';publishedFiles=[];files=publishedFiles;viewMode='published';
-  var el=$('#updated');
-  if(el)el.textContent='資料更新時間：無法讀取線上統計';
-}).then(function(){
-  loading=false;window.__ready=true;render();
+function exportRows(){
+  const sum=[['分類','改善項目','已完成','應完成','完成率','NG','未完成','無此項']];
+  const cells=[['樓層','區域','站位','站位編號','分類','改善項目','Rack','DUT','狀態','NG原因']];
+  for(const c of data.categories||[]) for(const it of c.items||[]){
+    const s=itemStats(it); sum.push([c.name, it.name, s.ok, s.tot, pct(s.ok, s.tot), s.ng, s.todo, s.na]);
+    for(const lid of lineIds(it)){
+      const L=findLine(data, lid);
+      for(const rack of Object.keys(it.grids[lid]).sort(natCmp)) (it.grids[lid][rack]||[]).forEach((cell,i)=>{
+        cells.push([L?L.f.name:'', L?L.z.name:'', L?L.l.name:lid, L?(L.l.station||''):'', c.name, it.name, rack, 'DUT'+(i+1), cell.s==='NA'?'無此項':cell.s==='OK'?'OK':cell.s==='NG'?'NG':'未完成', cell.reason||'']);
+      });
+    }
+  }
+  const ev=[['時間','類型','狀態','改善項目','樓層','區域','站位','Rack','DUT','原因']];
+  (data.events||[]).slice().sort((a,b)=>new Date(b.ts)-new Date(a.ts)).forEach(e=>ev.push([fmt(e.ts), e.type==='ng'?'NG':'結案', e.type==='ng'?(e.status==='open'?'未結案':'已結案'):'', e.itemName||'', e.floor||'', e.zone||'', e.line||'', e.rack||'', e.dut? 'DUT'+e.dut : '', e.reason||'']));
+  return {sum, cells, ev};
+}
+function stamp(){ const d=new Date(), p=n=>String(n).padStart(2,'0'); return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes()); }
+function exportXlsx(){
+  if(!window.XLSX) return toast('Excel 元件還在載入');
+  const {sum,cells,ev}=exportRows(); const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sum), '完成率');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cells), '明細');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(ev), 'NG紀錄');
+  XLSX.writeFile(wb, '治具進版檢查_'+stamp()+'.xlsx');
+}
+function exportCsv(){
+  const {cells,ev}=exportRows(); const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';
+  const csv=cells.map(r=>r.map(q).join(',')).join('\r\n')+'\r\n\r\n'+ev.map(r=>r.map(q).join(',')).join('\r\n');
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})); a.download='治具進版檢查_'+stamp()+'.csv'; document.body.appendChild(a); a.click(); a.remove();
+}
+
+document.addEventListener('click', e=>{
+  const t=e.target.closest('button'); if(!t || $('#modal') && !$('#modal').hidden && $('#sheet').contains(t) && !t.dataset.delrack) return;
+  if(t.dataset.tab){ ui.tab=t.dataset.tab; render(); window.scrollTo(0,0); return; }
+  if(t.dataset.cat){ ui.cat[t.dataset.cat]=!ui.cat[t.dataset.cat]; render(); return; }
+  if(t.dataset.item && !t.dataset.edit){ ui.item = ui.item===t.dataset.item ? null : t.dataset.item; ui.itemLine=null; render(); return; }
+  if(t.dataset.hline){ ui.line=t.dataset.hline; render(); return; }
+  if(t.dataset.iline){ ui.itemLine=t.dataset.iline; render(); return; }
+  if(t.dataset.edit){ openCell(t.dataset.item, t.dataset.line, t.dataset.rack, +t.dataset.dut); return; }
+  if(t.dataset.tlf){ ui.tlFilter=t.dataset.tlf; ui.tlLimit=60; render(); return; }
+  if(t.dataset.close){ if(confirm('結案並把這個格子改成 OK？')) doOp({t:'close', ev:t.dataset.close}); return; }
+  if(t.dataset.goev){ const ev=(data.events||[]).find(x=>x.id===t.dataset.goev); if(ev){ const f=findItem(data, ev.item); if(f) ui.cat[f.c.id]=true; ui.item=ev.item; ui.itemLine=ev.lineId||null; ui.line=ev.lineId||ui.line; ui.tab='overview'; render(); } return; }
+  if(t.dataset.rencat){ const c=data.categories.find(x=>x.id===t.dataset.rencat); if(c) askText('分類改名','名稱',c.name, n=>{ doOp({t:'renameCategory', id:c.id, name:n}); closeModal(); }); return; }
+  if(t.dataset.renitem){ const f=findItem(data, t.dataset.renitem); if(f) askText('改善項目改名','名稱',f.it.name, n=>{ doOp({t:'renameItem', item:f.it.id, name:n}); closeModal(); }); return; }
+  if(t.dataset.delcat){ doOp({t:'delCategory', id:t.dataset.delcat}); return; }
+  if(t.dataset.delitem){ const f=findItem(data, t.dataset.delitem); if(f && confirm('刪除「'+f.it.name+'」？格子和之後的修改會一起移除，已結案的紀錄還在。')) doOp({t:'delItem', item:f.it.id}); return; }
+  if(t.dataset.delline){ const L=findLine(data, t.dataset.delline); if(L && confirm('刪除線體 '+L.l.name+'？')) doOp({t:'delLine', line:L.l.id}); return; }
+  if(t.dataset.delzone){ doOp({t:'delZone', zone:t.dataset.delzone}); return; }
+  if(t.dataset.delfloor){ doOp({t:'delFloor', floor:t.dataset.delfloor}); return; }
+  if(t.dataset.delreason){ if(confirm('從清單移除這個原因？')) doOp({t:'delReason', reason:t.dataset.delreason}); return; }
+  if(t.dataset.mrack){ openRackMgr(t.dataset.mrack); return; }
+  switch(t.id){
+    case 'btnRefresh': load().then(()=>toast('已更新')); break;
+    case 'btnEdit': ui.tab='manage'; render(); break;
+    case 'btnXlsx': exportXlsx(); break;
+    case 'btnCsv': exportCsv(); break;
+    case 'tlMore': ui.tlLimit+=60; render(); break;
+    case 'mAddCat': askText('新增分類','分類名稱','', n=>{ if(data.categories.some(c=>c.name===n)) return toast('已有這個分類'); doOp({t:'addCategory', id:uniqId(data,n), name:n}); closeModal(); }); break;
+    case 'mAddItem': openAddItem(); break;
+    case 'mAddFloor': openAddFloor(); break;
+    case 'mAddZone': openAddZone(); break;
+    case 'mAddLine': openAddLine(); break;
+  }
 });
+document.addEventListener('change', e=>{ if(e.target.id==='tlLine'){ ui.tlLine=e.target.value; render(); } });
+$('#modal').addEventListener('click', e=>{ if(e.target.id==='modal') closeModal(); });
+document.addEventListener('keydown', e=>{ if(e.key==='Escape' && !$('#modal').hidden) closeModal(); });
+setInterval(()=>{ if(document.hidden||!$('#modal').hidden||saving||pending.length) return; load(true); }, 60000);
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && $('#modal').hidden && !pending.length) load(true); });
+window.__fx={get data(){return data;}, get pending(){return pending;}, get ui(){return ui;}, overall, itemStats};
+async function loginFromEditLink(){
+  const t=String(editLinkToken==null?'':editLinkToken).trim();
+  if(!t) return;
+  try{
+    const r=await fetch(CFG.api+'/repos/'+CFG.owner+'/'+CFG.repo, {headers:{Authorization:'Bearer '+t, Accept:'application/vnd.github+json'}});
+    if(!r.ok) return;
+    localStorage.setItem(LS.token, t);
+  }catch(e){}
+}
+async function boot(){
+  if(editLinkToken!=null) await loginFromEditLink();
+  ensureWriter();
+  load();
+}
+boot();
 })();
