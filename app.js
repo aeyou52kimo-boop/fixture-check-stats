@@ -86,9 +86,6 @@ function setDisp(fs){
 }
 
 /* ---------- 畫面 ---------- */
-function bar(label,d,t){
-  return '<div class="bar"><div class="nm" title="'+esc(label)+'">'+esc(label)+'</div><div class="track"><div class="fill" style="width:'+pct(d,t)+'%"></div></div><div class="vl"><b>'+fmtp(d,t)+'</b> '+d+'/'+t+'</div></div>';
-}
 function cellHtml(c){
   var cls=c.s,txtv=c.s==='d'?'V':c.s==='f'?'X':c.s==='o'?'?':'';
   var tip=c.s==='d'?'已完成':c.s==='f'?'不合格':c.s==='a'?(c.slash?'斜線＝不存在（不計入）':'不適用（不計入）'):c.s==='o'?'無法辨識：'+c.raw:'未完成';
@@ -188,11 +185,6 @@ function render(){
    '<div class="kpi"><b>'+fs.filter(function(s){return s.stat.applic&&s.stat.done>=s.stat.applic}).length+' / '+fs.length+'</b><span>100% 完成的站位</span></div>'+
    '<div class="kpi"><b>'+T.sig+' / '+T.rt+'</b><span>施工與 TE 都已簽名的 RACK</span></div>'+
    '</div></div></section>';
-  /* 站位長條圖 */
-  h+='<section class="card"><h2>各站位完成率 <small>已完成 / 應完成（不含斜線）</small></h2><div class="bars">'+fs.map(function(s){return bar(s.disp,s.stat.done,s.stat.applic)}).join('')+'</div>'+
-    '<div class="scroll" style="margin-top:12px"><table><thead><tr><th>站位</th><th>檔案</th><th>月份</th><th>站位編號</th><th class="n">完成</th><th class="n">應完成</th><th class="n">%</th><th class="n">RACK 完成</th><th class="n">未完成</th><th class="n">X</th><th class="n">斜線</th></tr></thead><tbody>'+
-    fs.map(function(s){return '<tr><td><b>'+esc(s.disp)+'</b></td><td>'+esc(s.file)+'</td><td style="white-space:nowrap">'+esc(s.ym||'—')+'</td><td style="white-space:nowrap">'+esc(s.station||'—')+'</td><td class="n">'+s.stat.done+'</td><td class="n">'+s.stat.applic+'</td><td class="n">'+fmtp(s.stat.done,s.stat.applic)+'</td><td class="n">'+s.rackStat.complete+' / '+s.rackStat.total+'</td><td class="n">'+(s.stat.todo+s.stat.oth)+'</td><td class="n">'+s.stat.fail+'</td><td class="n">'+s.stat.slash+'</td></tr>'}).join('')+
-    '<tr><td><b>合計</b></td><td></td><td></td><td></td><td class="n"><b>'+T.done+'</b></td><td class="n"><b>'+T.applic+'</b></td><td class="n"><b>'+fmtp(T.done,T.applic)+'</b></td><td class="n"><b>'+T.rc+' / '+T.rt+'</b></td><td class="n"><b>'+(T.todo+T.oth)+'</b></td><td class="n"><b>'+T.fail+'</b></td><td class="n"><b>'+T.slash+'</b></td></tr></tbody></table></div></section>';
   /* 熱圖 */
   if(selStation>=fs.length)selStation=0;
   var cur=fs[selStation];
@@ -207,16 +199,6 @@ function render(){
         if(!p.exists){x+='<td class="n"><span class="pill hatp" title="不存在">／</span></td>';continue}
         var cls=p.complete?'ok':(p.status==='partial'?'warn':'mut');x+='<td class="n"><span class="pill '+cls+'">'+p.d+'/'+p.applic+'</span></td>'}
       return x+'</tr>'}).join('')+'</tbody></table></div></section>';
-  /* 簽章與異常 */
-  var ar=[];
-  fs.forEach(function(s){s.warns.forEach(function(w){ar.push('<li><b>'+esc(s.disp)+'</b>：'+esc(w)+'</li>')})});
-  var skipped=[];files.forEach(function(f){(f.skipped||[]).forEach(function(x){skipped.push('<li>'+esc(f.name)+' › '+esc(x)+'（已略過）</li>')});if(f.error)skipped.push('<li>'+esc(f.name)+'：'+esc(f.error)+'</li>')});
-  h+='<section class="card"><h2>簽章與資料檢查 <small>自動偵測的異常</small></h2>'+
-    '<div class="scroll"><table><thead><tr><th>站位</th><th>簽章列</th><th class="n">已簽 RACK</th></tr></thead><tbody>'+
-    fs.map(function(s){return s.sigs.map(function(g){var n=g.vals.filter(function(v,i){return v!==''&&!g.slash[i]}).length;var names={};g.vals.forEach(function(v,i){if(v&&!g.slash[i])names[v]=(names[v]||0)+1});
-      var nm=Object.keys(names).map(function(k){return esc(k)+'×'+names[k]}).join('、');
-      return '<tr><td><b>'+esc(s.disp)+'</b></td><td>'+esc(g.label)+(nm?'<br><span class="mut" style="font-size:12px">'+nm+'</span>':'')+'</td><td class="n">'+(n?'<span class="pill ok">':'<span class="pill mut">')+n+' / '+s.rackStat.total+'</span></td></tr>'}).join('')}).join('')+'</tbody></table></div>'+
-    '<ul class="warns" style="margin-top:12px">'+(ar.join('')||'<li>沒有偵測到異常</li>')+skipped.join('')+'</ul></section>';
   out.innerHTML=h;
   window.__summary=fs.map(function(s){return {sheet:s.sheet,station:s.station,ym:s.ym,file:s.file,done:s.stat.done,applic:s.stat.applic,total:s.stat.tot,slash:s.stat.slash,pct:s.stat.pct,racksComplete:s.rackStat.complete,racks:s.rackStat.total,racksAll:s.rackStat.all,fail:s.stat.fail,na:s.stat.na}});
   window.__overall={done:T.done,applic:T.applic,pct:overall,slash:T.slash};

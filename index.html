@@ -37,13 +37,6 @@ button.sm{padding:4px 10px;font-size:13px}
 .kpi b{display:block;font-size:19px}.kpi span{font-size:12px;color:var(--mut)}
 .kpi.bad b{color:var(--bad)}.kpi.warn b{color:var(--warn)}
 @media(max-width:560px){.hero{grid-template-columns:1fr;justify-items:center}.kpis{width:100%}}
-.bars{display:grid;gap:8px}
-.bar{display:grid;grid-template-columns:minmax(78px,120px) 1fr 92px;gap:8px;align-items:center;font-size:13px}
-.bar .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.track{height:20px;border-radius:6px;background:var(--todo);overflow:hidden}
-.fill{height:100%;background:linear-gradient(90deg,#22c55e,#16a34a);border-radius:6px 0 0 6px;min-width:0}
-.bar .vl{text-align:right;color:var(--mut);white-space:nowrap}
-.bar .vl b{color:var(--ink)}
 .tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
 .tab{padding:5px 12px;border-radius:99px;font-size:13px;background:#eef2f7;border:1px solid transparent}
 .tab.on{background:var(--acc);color:#fff}
@@ -84,7 +77,6 @@ summary{cursor:pointer;color:var(--acc);font-size:13px}
 .localbanner p{margin:0 0 8px}
 
 .savestat{margin:10px 0 0;font-size:13px;color:var(--mut)}
-.mut{color:var(--mut)}
 button.danger{color:#b42318;border-color:#fecdca;background:#fff5f4}
 .sub{opacity:.7;font-size:11px;margin-left:2px}
 @media(min-width:700px){.filter{position:sticky;top:0;z-index:5;box-shadow:0 2px 8px rgba(16,24,40,.08)}}
