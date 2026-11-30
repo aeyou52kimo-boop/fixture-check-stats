@@ -191,14 +191,6 @@ function render(){
   h+='<section class="card"><h2>RACK 熱圖 <small>列 = DUT，欄 = RACK</small></h2><div class="tabs">'+fs.map(function(s,i){return '<button class="tab '+(i===selStation?'on':'')+'" data-st="'+i+'">'+esc(s.disp)+' · '+Math.round(s.stat.pct)+'%</button>'}).join('')+'</div>'+
     '<p style="margin:0 0 8px;font-size:13px;color:var(--mut)">'+esc(cur.station||cur.sheet)+(cur.file?' · '+esc(cur.file):'')+(MLABEL(cur.ym)?' · '+esc(MLABEL(cur.ym)):'')+' · '+cur.rackStat.complete+' / '+cur.rackStat.total+' 個 RACK 完成'+(cur.rackStat.partial?'，'+cur.rackStat.partial+' 個部分完成':'')+(cur.rackStat.absent?'，'+cur.rackStat.absent+' 個 RACK 不存在（斜線）':'')+'</p>'+heatmap(cur)+
     (cur.notes?'<details><summary>顯示表單備註</summary><div class="notes">'+esc(cur.notes)+'</div></details>':'')+'</section>';
-  /* 每 RACK 表 */
-  var mx=0;fs.forEach(function(s){mx=Math.max(mx,s.racks.length)});
-  h+='<section class="card"><h2>各站位 RACK 完成度表 <small>每格 = 已完成 DUT / 應完成 DUT；斜線 = 不存在</small></h2><div class="scroll"><table><thead><tr><th>站位</th>'+(function(){var x='';for(var i=1;i<=mx;i++)x+='<th class="n">R'+i+'</th>';return x})()+'</tr></thead><tbody>'+
-    fs.map(function(s){var byNo={};s.racks.forEach(function(r,i){byNo[r.no]=s.perRack[i]});var x='<tr><td><b>'+esc(s.disp)+'</b></td>';
-      for(var i=1;i<=mx;i++){var p=byNo[i];if(!p){x+='<td class="n" style="color:#c0c6d0">–</td>';continue}
-        if(!p.exists){x+='<td class="n"><span class="pill hatp" title="不存在">／</span></td>';continue}
-        var cls=p.complete?'ok':(p.status==='partial'?'warn':'mut');x+='<td class="n"><span class="pill '+cls+'">'+p.d+'/'+p.applic+'</span></td>'}
-      return x+'</tr>'}).join('')+'</tbody></table></div></section>';
   out.innerHTML=h;
   window.__summary=fs.map(function(s){return {sheet:s.sheet,station:s.station,ym:s.ym,file:s.file,done:s.stat.done,applic:s.stat.applic,total:s.stat.tot,slash:s.stat.slash,pct:s.stat.pct,racksComplete:s.rackStat.complete,racks:s.rackStat.total,racksAll:s.rackStat.all,fail:s.stat.fail,na:s.stat.na}});
   window.__overall={done:T.done,applic:T.applic,pct:overall,slash:T.slash};
