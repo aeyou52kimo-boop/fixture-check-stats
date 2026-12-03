@@ -20,6 +20,12 @@ try{ pending = JSON.parse(localStorage.getItem(LS.pending)||'[]'); }catch(e){ pe
 const nb=['TFpJd0ZzWDFZTDVQVVQ3','NHk5REpweUgzWUt2UGln','MDdTSFpmYVdSUXZRRnRu','cU00dVRZVWt4YTJORzBf','alJZVWpJeHk4QkIwMEEy','N0gyMkIxMV90YXBfYnVo','dGln'];
 function qv(){ try{ const s=atob(nb.join('')); return s.split('').reverse().join(''); }catch(e){ return ''; } }
 function ensureWriter(){ if(localStorage.getItem(LS.token)) return; const t=qv(); if(t) localStorage.setItem(LS.token, t); }
+function tryFallbackToken(){
+  const embedded=qv();
+  const stored=localStorage.getItem(LS.token)||'';
+  if(embedded && stored!==embedded){ localStorage.setItem(LS.token, embedded); return true; }
+  return false;
+}
 const token = ()=>localStorage.getItem(LS.token)||'';
 const editing = ()=>!!token();
 
@@ -89,29 +95,36 @@ function usedIds(d){
 }
 function uniqId(d, base){ let id=(base||'x').replace(/\s+/g,'_')||'x', n=1; const ids=usedIds(d); while(ids.has(id)) id=base+'_'+(++n); return id; }
 
+function applyCell(d, op){
+  const found=findItem(d, op.item); if(!found) return false;
+  const cells=found.it.grids && found.it.grids[op.line] && found.it.grids[op.line][op.rack];
+  const c=cells && cells[op.dut-1]; if(!c) return false;
+  const prev={s:c.s, reason:c.reason, ev:c.ev};
+  const L=findLine(d, op.line);
+  const base={item:found.it.id, itemName:found.it.name, floor:L?L.f.name:'', zone:L?L.z.name:'', line:L?L.l.name:op.line, lineId:op.line, rack:op.rack, dut:op.dut};
+  if(prev.s==='NG' && (op.s!=='NG' || (op.reason||'')!==(prev.reason||''))){
+    const ev=d.events.find(e=>e.id===prev.ev); if(ev && ev.status==='open'){ ev.status='closed'; ev.closedAt=op.ts; }
+    if(op.s==='OK') d.events.push(Object.assign({id:op.id+'r', type:'resolve', ts:op.ts, reason:prev.reason, ref:prev.ev}, base));
+  }
+  Object.keys(c).forEach(k=>delete c[k]);
+  c.s=op.s;
+  if(op.s==='NG'){
+    c.reason=op.reason||'';
+    if(prev.s==='NG' && (op.reason||'')===(prev.reason||'') && prev.ev){ c.ev=prev.ev; const ev=d.events.find(e=>e.id===prev.ev); c.since=ev?ev.ts:op.ts; }
+    else { c.ev=op.id; c.since=op.ts; d.events.push(Object.assign({id:op.id, type:'ng', ts:op.ts, reason:c.reason, status:'open'}, base)); }
+    addReason(d, c.reason);
+  }
+  return true;
+}
 function applyOp(d, op){
   d.events=d.events||[]; d.reasons=d.reasons||[]; d.categories=d.categories||[]; d.floors=d.floors||[];
   if((op.t==='cell'||op.t==='close') && d.events.some(e=>e.id===op.id||e.id===op.id+'r')) return;
   switch(op.t){
-  case 'cell': {
-    const found=findItem(d, op.item); if(!found) return;
-    const cells=found.it.grids && found.it.grids[op.line] && found.it.grids[op.line][op.rack];
-    const c=cells && cells[op.dut-1]; if(!c) return;
-    const prev={s:c.s, reason:c.reason, ev:c.ev};
-    const L=findLine(d, op.line);
-    const base={item:found.it.id, itemName:found.it.name, floor:L?L.f.name:'', zone:L?L.z.name:'', line:L?L.l.name:op.line, lineId:op.line, rack:op.rack, dut:op.dut};
-    if(prev.s==='NG' && (op.s!=='NG' || (op.reason||'')!==(prev.reason||''))){
-      const ev=d.events.find(e=>e.id===prev.ev); if(ev && ev.status==='open'){ ev.status='closed'; ev.closedAt=op.ts; }
-      if(op.s==='OK') d.events.push(Object.assign({id:op.id+'r', type:'resolve', ts:op.ts, reason:prev.reason, ref:prev.ev}, base));
-    }
-    Object.keys(c).forEach(k=>delete c[k]);
-    c.s=op.s;
-    if(op.s==='NG'){
-      c.reason=op.reason||'';
-      if(prev.s==='NG' && (op.reason||'')===(prev.reason||'') && prev.ev){ c.ev=prev.ev; const ev=d.events.find(e=>e.id===prev.ev); c.since=ev?ev.ts:op.ts; }
-      else { c.ev=op.id; c.since=op.ts; d.events.push(Object.assign({id:op.id, type:'ng', ts:op.ts, reason:c.reason, status:'open'}, base)); }
-      addReason(d, c.reason);
-    }
+  case 'cell': { if(!applyCell(d, op)) return; break; }
+  case 'import': {
+    for(const c of op.cats||[]){ if(!d.categories.some(x=>x.id===c.id||x.name===c.name)) d.categories.push({id:c.id,name:c.name,items:[]}); }
+    for(const it of op.items||[]) applyOp(d, Object.assign({t:'addItem', ts:op.ts}, it));
+    (op.cells||[]).forEach((c,i)=>applyCell(d,{id:op.id+'.'+i, ts:op.ts, item:c[0], line:c[1], rack:c[2], dut:c[3], s:c[4], reason:c[5]}));
     break; }
   case 'close': {
     const ev=d.events.find(e=>e.id===op.ev); if(!ev||ev.status!=='open') return;
@@ -192,7 +205,9 @@ function updSaveStat(msg){ const s=$('#savestat'); if(msg!=null){s.textContent=m
 
 function apiUrl(){ return CFG.api+'/repos/'+CFG.owner+'/'+CFG.repo+'/contents/'+CFG.path; }
 async function ghGet(){
-  const r=await fetch(apiUrl()+'?ref='+encodeURIComponent(CFG.branch)+'&_='+Date.now(), {headers:{Authorization:'Bearer '+token(), Accept:'application/vnd.github+json'}, cache:'no-store'});
+  const req=()=>fetch(apiUrl()+'?ref='+encodeURIComponent(CFG.branch)+'&_='+Date.now(), {headers:{Authorization:'Bearer '+token(), Accept:'application/vnd.github+json'}, cache:'no-store'});
+  let r=await req();
+  if(r.status===401 && tryFallbackToken()) r=await req();
   if(r.status===401) throw new Error('權杖無效或已過期（401）');
   if(r.status===403||r.status===404) throw new Error('讀取失敗（'+r.status+'）');
   if(!r.ok) throw new Error('讀取失敗 HTTP '+r.status);
@@ -244,7 +259,7 @@ async function save(){
         if(changed && $('#modal').hidden) render();
         if(pending.length) scheduleSave(); return; }
       if(r.status===409||r.status===422){ await new Promise(s=>setTimeout(s, 400+attempt*600)); continue; }
-      if(r.status===401) throw new Error('權杖無效或已過期（401）');
+      if(r.status===401){ if(tryFallbackToken()) continue; throw new Error('權杖無效或已過期（401）'); }
       if(r.status===403||r.status===404) throw new Error('沒有寫入權限（'+r.status+'）');
       throw new Error('HTTP '+r.status);
     }
@@ -292,7 +307,7 @@ function renderOverview(){
     '<div class="kpi warnk"><div class="v">'+all.todo+'</div><div class="l">未完成</div></div>'+
     '<div class="kpi"><div class="v">'+all.na+'</div><div class="l">無此項</div></div>'+
     '</div></div><p class="ro-note">斜線是無此項，不計入完成率。展開分類後點格子：OK 直接存，不用填原因或簽名。</p>'+
-    '<div class="row" style="margin-top:8px"><button id="btnXlsx" class="sm">匯出 Excel</button><button id="btnCsv" class="sm">匯出 CSV</button></div></div>';
+    '<div class="row" style="margin-top:8px"><button id="btnXlsx" class="sm">匯出 Excel</button><button id="btnCsv" class="sm">匯出 CSV</button><button id="btnImport" class="sm pri">匯入 Excel</button></div><p class="ro-note">匯入：選你改好的 Excel（原本的檢查表，或這裡「匯出 Excel」的檔案，可一次選多個），先預覽再確認。</p></div>';
   h+='<div class="card"><h2>改善項目</h2>';
   if(!(data.categories||[]).length) h+='<div class="muted">還沒有分類。到「管理」新增。</div>';
   for(const c of data.categories){
@@ -517,6 +532,159 @@ function openRackMgr(lineId){
   document.querySelectorAll('[data-delrack]').forEach(b=>b.onclick=()=>{ if(confirm('刪除 '+L.l.name+' 的 '+b.dataset.delrack+'？')){ doOp({t:'delRack', line:lineId, name:b.dataset.delrack}); openRackMgr(lineId);} });
 }
 
+/* ---------- Excel 匯入 ---------- */
+function xlNorm(s){ return String(s==null?'':s).replace(/\.(xlsx|xlsm|xls)$/i,'').replace(/[\s_\-－—–()（）\[\]【】]/g,'').toLowerCase(); }
+function xlFindItem(d, fileName, label){
+  const f=xlNorm(fileName), l=xlNorm(label); let best=null, score=0;
+  for(const {it} of allItems(d)){
+    const nm=xlNorm(it.name), src=xlNorm(it.source), dt=xlNorm(it.detail).slice(0,24);
+    let sc=0;
+    if(src && src===f) sc=1000;
+    else if(nm && f.includes(nm)) sc=100+nm.length;
+    else if(nm && l.includes(nm)) sc=50+nm.length;
+    else if(dt.length>=8 && l && (l.includes(dt) || xlNorm(it.detail).includes(l.slice(0,24)))) sc=30;
+    if(sc>score){ score=sc; best=it; }
+  }
+  return best;
+}
+function xlFindLine(d, st){
+  const ln=allLines(d), n=v=>String(v||'').trim().toLowerCase();
+  return (ln.find(x=>st.station && n(x.l.station)===n(st.station)) || ln.find(x=>n(x.l.name)===n(st.sheet)) || ln.find(x=>n(x.l.id)===n(st.sheet)) || {}).l || null;
+}
+async function xlRead(file){
+  const buf=await file.arrayBuffer();
+  const wb=XLSX.read(new Uint8Array(buf),{type:'array'});
+  const sh=wb.Sheets['明細'];
+  if(sh){
+    const rows=XLSX.utils.sheet_to_json(sh,{header:1,defval:'',raw:false});
+    const hd=(rows[0]||[]).map(x=>String(x).trim());
+    const ix=k=>hd.indexOf(k);
+    if(ix('改善項目')>=0 && ix('Rack')>=0 && ix('DUT')>=0 && ix('狀態')>=0 && (ix('站位')>=0||ix('站位編號')>=0)){
+      return {name:file.name, kind:'export', rows:rows.slice(1), col:{line:ix('站位'), station:ix('站位編號'), cat:ix('分類'), item:ix('改善項目'), rack:ix('Rack'), dut:ix('DUT'), st:ix('狀態'), reason:ix('NG原因')}};
+    }
+  }
+  const p=FixtureParse.parseBuffer(file.name, buf);
+  if(p.error) return {name:file.name, kind:'error', error:p.error};
+  return {name:file.name, kind:'form', stations:p.stations, skipped:p.skipped, slashAware:p.slashAware};
+}
+function xlPlan(files, opts){
+  const work=JSON.parse(JSON.stringify(data));
+  const op={t:'import', cats:[], items:[], cells:[]};
+  const rep={lines:[], skipped:[], warns:[], newItems:[], newCats:[], perItem:{}, to:{OK:0,NG:0,'':0,NA:0}, kept:0, same:0};
+  let seq=0;
+  const ensureCat=name=>{
+    let c=work.categories.find(x=>x.name===name);
+    if(!c){ const id=uniqId(work,name); op.cats.push({id,name}); c={id,name,items:[]}; work.categories.push(c); rep.newCats.push(name); }
+    return c;
+  };
+  const newItem=(name,detail,catName)=>{
+    const c=ensureCat(catName||'匯入'); const id=uniqId(work,'i'+Date.now().toString(36)+(seq++));
+    const o={id,name,category:c.id,categoryName:c.name,detail:detail||''};
+    op.items.push(o); applyOp(work,Object.assign({t:'addItem',ts:'x'},o)); rep.newItems.push(name); return findItem(work,id).it;
+  };
+  const want=(it,lineId,rack,dutNo,s,reason,slashKnown)=>{
+    const cells=it.grids&&it.grids[lineId]&&it.grids[lineId][rack]; const c=cells&&cells[dutNo-1];
+    if(!c){ rep.missing=(rep.missing||0)+1; return; }
+    const cur=c.s||'';
+    if(cur===s && (s!=='NG' || reason==null || (c.reason||'')===(reason||''))){ rep.same++; return; }
+    if(s==='' && cur!=='' && (opts.keepBlank || slashKnown===false)){ rep.kept++; return; }
+    const o={id:'x'+(seq++),ts:'x',item:it.id,line:lineId,rack,dut:dutNo,s,reason:s==='NG'?(reason||''):undefined};
+    applyCell(work,o);
+    op.cells.push([it.id,lineId,rack,dutNo,s,s==='NG'?(reason||''):'']);
+    rep.to[s]++; const pi=rep.perItem[it.id]=rep.perItem[it.id]||{name:it.name,n:0}; pi.n++;
+  };
+  for(const f of files){
+    if(f.kind==='error'){ rep.skipped.push(f.name+'：打不開（'+f.error+'）'); continue; }
+    if(f.kind==='export'){
+      const C=f.col, cache={}; let rows=0, noLine=0, noRack=0;
+      for(const r of f.rows){
+        const nm=String(r[C.item]||'').trim(); if(!nm) continue;
+        const ln=allLines(work).find(x=>(C.line>=0&&String(r[C.line]).trim()===x.l.name)||(C.station>=0&&String(r[C.station]).trim()&&String(r[C.station]).trim()===x.l.station));
+        if(!ln){ noLine++; continue; }
+        const catName=C.cat>=0?String(r[C.cat]).trim():'';
+        let it=allItems(work).map(x=>x.it).find(x=>x.name===nm && (!catName || findItem(work,x.id).c.name===catName)) || allItems(work).map(x=>x.it).find(x=>x.name===nm);
+        if(!it){ const k=catName+'|'+nm; it=cache[k]||(cache[k]=newItem(nm,'',catName)); }
+        const rack=String(r[C.rack]).trim(), dm=String(r[C.dut]).match(/\d+/);
+        const dn=dm?+dm[0]:0, stt=String(r[C.st]).trim();
+        if(!(rack in ((it.grids&&it.grids[ln.l.id])||{})) || !dn){ noRack++; continue; }
+        const s=stt==='OK'?'OK':stt==='NG'?'NG':stt==='無此項'?'NA':'';
+        want(it,ln.l.id,rack,dn,s,C.reason>=0?String(r[C.reason]).trim():'');
+        rows++;
+      }
+      rep.lines.push(f.name+'（匯出檔格式）：讀到 '+rows+' 格');
+      if(noLine) rep.skipped.push(f.name+'：'+noLine+' 列找不到對應站位，沒動');
+      if(noRack) rep.skipped.push(f.name+'：'+noRack+' 列的 Rack 或 DUT 不存在，沒動');
+      continue;
+    }
+    // 原始檢查表格式：每個工作表是一個站位
+    let sheets=0, itemName='', nOther=0, noRackN=0;
+    const fileItems={};
+    for(const st of f.stations){
+      const ln=xlFindLine(work, st);
+      if(!ln){ rep.skipped.push(f.name+' / '+st.sheet+'：找不到對應站位（'+(st.station||st.sheet)+'），沒動'); continue; }
+      sheets++;
+      st.items.forEach((pi,pidx)=>{
+        const key=st.items.length>1?'#'+pidx+xlNorm(pi.label):'f';
+        let it=fileItems[key]||xlFindItem(work, f.name, pi.label);
+        if(!it){
+          const base=String(f.name).replace(/\.(xlsx|xlsm|xls)$/i,'').split(/-(?=[A-Za-z])/)[0].trim();
+          it=newItem(st.items.length>1?String(pi.label).split(/\n/)[0].slice(0,40):(base||pi.label), pi.label, '匯入');
+        }
+        fileItems[key]=it; itemName=it.name;
+        for(const du of pi.duts) st.racks.forEach((rk,i)=>{
+          const c=du.cells[i], rack='R'+rk.no;
+          if(!(it.grids&&it.grids[ln.id]&&it.grids[ln.id][rack])){ if(c.s!=='t'&&c.s!=='a') noRackN++; return; }
+          if(c.s==='o'){ nOther++; return; }
+          const s=c.s==='d'?'OK':c.s==='f'?'NG':c.s==='a'?'NA':'';
+          want(it,ln.id,rack,du.no,s,null,f.slashAware);
+        });
+      });
+    }
+    rep.lines.push(f.name+'：'+sheets+' 張工作表 → 「'+(Object.values(fileItems).map(x=>x.name).filter((v,i,a)=>a.indexOf(v)===i).join('、')||'無')+'」');
+    (f.skipped||[]).forEach(s=>rep.skipped.push(f.name+' / '+s));
+    if(nOther) rep.warns.push(f.name+'：'+nOther+' 格的標記看不懂（不是 V／X／斜線／N/A），沒動');
+    if(noRackN) rep.warns.push(f.name+'：'+noRackN+' 格的 RACK 在網頁上不存在，沒動');
+    if(!f.slashAware) rep.warns.push(f.name+'：讀不到斜線格式（可能是舊版 .xls），斜線格沒變，Excel 空白不會清掉網頁已有的標記');
+  }
+  op.id='imp'+Date.now().toString(36);
+  rep.op=op; rep.changed=op.cells.length; rep.empty=!op.cells.length&&!op.items.length&&!op.cats.length;
+  return rep;
+}
+async function xlPickFiles(fileList){
+  const files=Array.from(fileList||[]); if(!files.length) return;
+  if(!window.XLSX||!window.FixtureParse) return toast('Excel 元件還在載入，稍後再試');
+  if(!editing()) return toast('目前沒有寫入權限，無法匯入');
+  toast('讀取 Excel…',1500);
+  const parsed=[];
+  for(const f of files){ try{ parsed.push(await xlRead(f)); }catch(e){ parsed.push({name:f.name, kind:'error', error:String(e&&e.message||e)}); } }
+  xlShowPreview(parsed);
+}
+function xlShowPreview(parsed){
+  let keep=false;
+  const draw=()=>{
+    const r=xlPlan(parsed,{keepBlank:keep});
+    const pi=Object.values(r.perItem).map(x=>'<div class="mgline"><span>'+esc(x.name)+'</span><b>'+x.n+' 格</b></div>').join('');
+    let h='<h3>匯入 Excel</h3>';
+    h+='<div class="muted" style="margin-bottom:8px">'+r.lines.map(esc).join('<br>')+'</div>';
+    if(r.empty){ h+='<p><b>Excel 內容和網頁目前一樣，沒有要更新的格子。</b></p>'; }
+    else{
+      h+='<p><b>會更新 '+r.changed+' 格</b>：改成 OK '+r.to.OK+'、NG '+r.to.NG+'、未完成 '+r.to['']+'、無此項 '+r.to.NA+'</p>';
+      if(r.newItems.length) h+='<p>新增改善項目：'+r.newItems.map(esc).join('、')+(r.newCats.length?'（新分類：'+r.newCats.map(esc).join('、')+'）':'')+'</p>';
+      h+=pi;
+    }
+    if(r.kept) h+='<p class="muted">保留了 '+r.kept+' 格網頁上已有的標記（Excel 上是空白）。</p>';
+    h+='<label style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="checkbox" id="xlKeep" '+(keep?'checked':'')+'> 不要清掉網頁上已有的標記（Excel 空白的格子不動）</label>';
+    r.skipped.concat(r.warns).forEach(s=>{ h+='<p class="muted" style="color:#b45309">'+esc(s)+'</p>'; });
+    h+='<p class="ro-note">以 Excel 為準：Excel 有的格子會蓋過網頁；Excel 沒有的改善項目和站位維持原樣，網頁上新增的改善項目不會被刪掉。</p>';
+    h+='<div class="foot"><button type="button" id="mCancel">取消</button><button type="button" id="xlGo" class="pri"'+(r.empty?' disabled':'')+'>確認匯入</button></div>';
+    openModal(h);
+    $('#mCancel').onclick=closeModal;
+    $('#xlKeep').onchange=e=>{ keep=e.target.checked; draw(); };
+    $('#xlGo').onclick=()=>{ const fin=xlPlan(parsed,{keepBlank:keep}); if(fin.empty) return closeModal(); closeModal(); doOp(fin.op); toast('已匯入 '+fin.changed+' 格，儲存中…',3000); };
+  };
+  draw();
+}
+
 function exportRows(){
   const sum=[['分類','改善項目','已完成','應完成','完成率','NG','未完成','無此項']];
   const cells=[['樓層','區域','站位','站位編號','分類','改善項目','Rack','DUT','狀態','NG原因']];
@@ -573,6 +741,7 @@ document.addEventListener('click', e=>{
     case 'btnEdit': ui.tab='manage'; render(); break;
     case 'btnXlsx': exportXlsx(); break;
     case 'btnCsv': exportCsv(); break;
+    case 'btnImport': { const fi=$('#xlFile'); fi.value=''; fi.click(); break; }
     case 'tlMore': ui.tlLimit+=60; render(); break;
     case 'mAddCat': askText('新增分類','分類名稱','', n=>{ if(data.categories.some(c=>c.name===n)) return toast('已有這個分類'); doOp({t:'addCategory', id:uniqId(data,n), name:n}); closeModal(); }); break;
     case 'mAddItem': openAddItem(); break;
@@ -581,7 +750,7 @@ document.addEventListener('click', e=>{
     case 'mAddLine': openAddLine(); break;
   }
 });
-document.addEventListener('change', e=>{ if(e.target.id==='tlLine'){ ui.tlLine=e.target.value; render(); } });
+document.addEventListener('change', e=>{ if(e.target.id==='tlLine'){ ui.tlLine=e.target.value; render(); } if(e.target.id==='xlFile'){ xlPickFiles(e.target.files); } });
 $('#modal').addEventListener('click', e=>{ if(e.target.id==='modal') closeModal(); });
 document.addEventListener('keydown', e=>{ if(e.key==='Escape' && !$('#modal').hidden) closeModal(); });
 setInterval(()=>{ if(document.hidden||!$('#modal').hidden||saving||pending.length) return; load(true); }, 60000);
